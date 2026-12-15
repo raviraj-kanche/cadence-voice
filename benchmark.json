@@ -1,16 +1,16 @@
 {
   "atd_matches": 26,
   "fixture_size": 26,
-  "detector_median_ms": 105.5,
+  "detector_median_ms": 87.5,
   "detector_p95_ms": 173,
   "max_backlog": 0,
   "voice_speed": [
-    1.67
+    1.61
   ],
   "turn_to_audio_ms": [
-    412,
-    146
+    1588,
+    231
   ],
-  "peak_worker_footprint_gib": 52.2,
-  "interrupt_to_flush_ms": 389
+  "peak_worker_footprint_gib": 36.4,
+  "interrupt_to_flush_ms": 404
 }

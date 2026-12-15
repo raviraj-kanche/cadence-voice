@@ -1,10 +1,33 @@
 # Fish Realtime1-Mini on Apple M4 Max
 
-Tested December 14, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. The Thinker ran in MLX 4-bit, S2-Pro in MLX INT4, and the official detector in PyTorch MPS BF16 with eight-token delta-rule chunks. The detector gets priority during concurrent generation.
+Tested December 14–15, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. The Thinker ran in MLX 4-bit, S2-Pro in MLX INT4, and the official detector in PyTorch MPS BF16 with eight-token delta-rule chunks. The detector gets priority during concurrent generation.
+
+## Phase 3 memory and playback
+
+### Single server after restart
+
+| Worker footprint | Before restart | After restart, idle |
+| --- | ---: | ---: |
+| ATD | 26.3 GiB | 9.8 GiB |
+| Thinker | 19.7 GiB | 19.7 GiB |
+| S2-Pro | 4.3 GiB | 4.3 GiB |
+| Total | 50.3 GiB | 33.8 GiB |
+
+In one muted Chrome replay using prerecorded speech, the three workers peaked at 35.7 GiB and settled at 34.0 GiB after the call. macOS reported normal memory pressure throughout sampling. Swap usage was 44.38 MB before and after. The browser reported 154 ms from confirmed turn end to scheduling audio and 1.93× speech synthesis speed. These are single-call observations.
+
+### Detector and decoder checks
+
+The detector now loads BF16 weights before moving them to Metal. The previous path first moved FP32 weights to Metal. Three isolated detector passes each reproduced 26 of 26 fixture decisions at about 10 GiB of physical footprint. The original live detector used 26.5 GiB.
+
+The [three-worker replay](benchmark.json) peaked at 36.4 GiB, down from 52.2 GiB. Turn detection matched 26 of 26 decisions. The first two turn-to-audio times were 1,588 ms and 231 ms, with a 404 ms interruption and 1.61× synthesis on the completed answer. Another server was running an open call on the same GPU. These timings do not establish an end-to-end speedup.
+
+Run `.venv/bin/python check_decoder.py` to compare the previous full-prefix decoder with the new implementation. For 245 synthetic codec frames, the repeated trial took 2.503 seconds for full decoding and 0.616 seconds for the optimized decoder. The peak absolute difference was about 0.0000006 on normalized samples. These times exclude text generation and speech token generation. With rasp enabled, the filter still uses the full waveform to preserve continuity.
+
+An experimental 10-frame first packet exposed a playback gap under concurrent load. A separate 90-second replay of that experimental configuration produced six replies and one interruption at a median 1.16× synthesis speed. The application retains the previous 16-frame first packet. A dedicated long run with the final configuration is still needed.
 
 ## December 15 conversation update
 
-The [latest short replay](benchmark.json) matched 26 of 26 detector decisions. The server sent the stop command 389 ms after simulated speech onset and answered “Fifty-six.” The peak worker footprint was 52.2 GiB and synthesis ran at 1.67× playback speed. The 395 ms result below is an earlier single trial. The difference is too small to establish a speedup.
+The earlier short replay matched 26 of 26 detector decisions. The server sent the stop command 389 ms after simulated speech onset and answered “Fifty-six.” The peak worker footprint was 52.2 GiB and synthesis ran at 1.67× playback speed. The 395 ms result below is an earlier single trial. The difference is too small to establish a speedup.
 
 A separate muted Chrome test with simulated server messages and prerecorded input exercised the temporary volume dip, recovery, and listening clip. Only the full reply appeared in conversation history. The offline replay does not measure browser volume changes.
 

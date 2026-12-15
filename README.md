@@ -1,8 +1,8 @@
-# Fish Realtime1-Mini on Apple Silicon
+# Cadence Voice
 
 A local, full-duplex speech-to-speech assistant for macOS. Speak into your Mac’s microphone, hear a spoken reply, and interrupt it with a new question. The microphone stays active during playback unless you mute it.
 
-The app runs three Fish models on your Mac. It uses a browser for audio capture and playback and a Python server for inference. Once setup finishes, calls work offline without LM Studio, a cloud API, or an API key.
+Cadence runs Fish Realtime1-Mini and S2-Pro on Apple Silicon. It uses a browser for audio capture and playback and a Python server for inference. Once setup finishes, calls work offline without LM Studio, a cloud API, or an API key.
 
 ## Start a call
 
@@ -17,7 +17,26 @@ If you have already run setup, open Terminal in the project directory and run
 3. Click **Start call** and allow microphone access. For the built-in audio setup, select the Mac microphone and speakers. The app requests browser echo cancellation.
 4. Ask for a story, then interrupt with “Wait, what’s seven times eight?” The story should stop and the assistant should answer the new question.
 
-**End call** releases the microphone and leaves the models loaded for the next call. Press **Ctrl+C** in the server terminal to stop the app and release model memory. The server accepts one call at a time.
+The server accepts one call at a time. **End call** releases the microphone and leaves the models loaded for the next call.
+
+## Stop the server and unload all three models
+
+Press **Ctrl+C** in the terminal running `./start.sh`. This stops the server and releases the memory used by ATD, Thinker, and S2-Pro. The downloaded weights stay on disk.
+
+If the server is running in the background, open a terminal in the project directory and run this block. It checks the listener's working directory and command before sending the shutdown signal.
+
+```bash
+pid=$(lsof -nP -tiTCP:8765 -sTCP:LISTEN)
+if [ -n "$pid" ] &&
+   lsof -a -p "$pid" -d cwd -Fn | grep -Fxq "n$(pwd -P)" &&
+   ps -p "$pid" -o command= | grep -Eq '^([^ ]*/)?python[0-9.]* server\.py( |$)'; then
+  kill -TERM "$pid"
+else
+  echo "No matching Cadence server found. No signal sent."
+fi
+```
+
+Run `./start.sh` again when you want to reload the models.
 
 ## First-time setup
 
@@ -72,21 +91,28 @@ The browser looks for four consecutive 20 ms windows of elevated microphone ener
 
 The server allows one listening sound per open turn with about 30 seconds between sounds. It skips them during a pending answer or detector backlog. A clip can overlap the caller resuming speech. It stops before a full answer. The two clips were generated locally with the warm voice and stay out of conversation history. If you change speakers, disable listening sounds or replace both clips with mono 44.1 kHz 16-bit PCM WAVs.
 
+## Performance on Apple Silicon
+
+On a 128 GB M4 Max, the three workers used **33.8 GiB at idle**, down from 50.3 GiB before the update. Cadence now loads the turn detector directly in BF16 and limits how much earlier audio the waveform decoder recomputes when rasp is off.
+
+In one muted Chrome replay after restart, worker memory peaked at 35.7 GiB and macOS memory pressure stayed normal. Chrome scheduled the first audio 154 ms after turn confirmation. This excludes the time to detect the end of speech and physical speaker delay. See [benchmark notes](BENCHMARK.md) for the separate interruption test and remaining limits.
+
 ## Verification
 
 | Check | How to run | Output |
 | --- | --- | --- |
 | Microphone test | Run `node test_mic.cjs` with Node.js installed. | Checks the 80 ms trigger, release, noise bursts, and microphone frame sizes. |
 | Conversation tests | Run `.venv/bin/python -m unittest test_conversation` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
+| Decoder comparison | Run `.venv/bin/python check_decoder.py` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |
 | Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmark.json) with detector and simulated interruption results. |
 | 15-minute replay | Start the server, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |
 | Built-in audio | Start a real call in Chrome. Listen without speaking, say “mm-hmm” during a reply, then interrupt with a new question. | Check for self-triggering, unwanted stops, and how quickly the speakers actually go quiet. |
 
-The recorded short replay matched all 26 detector decisions and sent a playback cancellation 389 ms after simulated speech began. This was one software measurement. Room acoustics, echo cancellation, and physical speaker delay require a live test. See [BENCHMARK.md](BENCHMARK.md) for methodology and the limitations of the older memory measurements.
+The recorded short replay matched all 26 detector decisions and sent a playback cancellation 404 ms after simulated speech began with another call sharing the GPU. This was one software measurement. Room acoustics, echo cancellation, and physical speaker delay require a live test. See [BENCHMARK.md](BENCHMARK.md) for methodology and the limitations of the older memory measurements.
 
 ## Troubleshooting
 
 - **Server unavailable or models still loading.** Check the server terminal and [model status](http://127.0.0.1:8765/status). If files are missing, stop the server and rerun `./setup.sh` with internet access.
 - **Call closes immediately.** End any call in another tab or wait for the replay to finish. Use the local app URL above.
 - **No microphone or repeated self-interruptions.** Check Chrome’s site permission, macOS microphone access, and the selected input and output devices. Lower speaker volume and repeat the built-in audio check.
-- **High memory pressure.** Run only one server or offline check at a time. The workers used about 52 GiB in local testing. The server unloads them when sampled usage reaches 72 GiB. Brief peaks can exceed that threshold. Free memory and restart the server after an unload.
+- **High memory pressure.** Run only one server or offline check at a time. The optimized workers peaked at 36.4 GiB in a short replay. Earlier versions used about 52 GiB. The server unloads them when sampled usage reaches 72 GiB. Brief peaks can exceed that threshold. Free memory and restart the server after an unload.

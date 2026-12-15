@@ -40,7 +40,8 @@ def voiced_phrases(phrases):
 class Detector:
     def __init__(self):
         sys.path[:0] = ["models/atd", "vendor/realtime/realtime/atd_server"]
-        from streaming_engine import AtdStreamingEngine
+        from streaming_engine import AtdStreamingEngine, AutoModel
+        from unittest.mock import patch
         from events import TurnEvents, SHORT
         from functools import partial
         from transformers.models.qwen3_5 import modeling_qwen3_5 as qwen
@@ -48,12 +49,19 @@ class Detector:
 
         self.events = TurnEvents
         self.short = SHORT
-        self.engine = AtdStreamingEngine("models/atd", device="mps", preroll_chunks=4)
+        # The pinned engine requests FP32 on all non-CUDA devices. Override
+        # only its checkpoint load, before the first transfer to unified memory.
+        load = AutoModel.from_pretrained
+        def load_bf16(*args, **kwargs):
+            kwargs["dtype"] = torch.bfloat16
+            return load(*args, **kwargs)
+
+        with patch.object(AutoModel, "from_pretrained", load_bf16):
+            self.engine = AtdStreamingEngine("models/atd", device="mps", preroll_chunks=4)
         # Each detector tick contains exactly eight tokens. Avoid padding the
         # triangular solve to 64 and keep the original weight precision.
         qwen.torch_chunk_gated_delta_rule = partial(qwen.torch_chunk_gated_delta_rule, chunk_size=8)
         self.engine.dtype = torch.bfloat16
-        self.engine.model.to(dtype=self.engine.dtype)
         self.engine.step(np.zeros(5360, np.float32))
         self.reset()
 
@@ -197,6 +205,37 @@ def textured(audio, seed, rasp):
     return np.tanh(result * 1.14).astype(np.float32)
 
 
+class PhraseDecoder:
+    """Stream a single S2-Pro phrase without rerunning the DAC over old audio."""
+
+    def __init__(self, codec, rasp):
+        self.codec = codec
+        self.rasp = rasp
+        self.seed = time.monotonic_ns()
+        self.cursor = 0
+        self.frames = 0
+        self.tail = None
+
+    def packet(self, codes, final):
+        frames = codes.shape[-1]
+        if frames == self.frames and final:
+            return self.tail
+        # RVQ attention needs the full causal prefix. The waveform CNN needs
+        # only 19 preceding latent steps for the pinned 8/8/4/2 strides.
+        # Leave 24, plus the one 512-sample step held for the final packet.
+        # Rasp filtering currently depends on the entire waveform.
+        offset = 0 if self.rasp else max(0, self.cursor // 512 - 24)
+        z = self.codec.rvq(codes[None, :, :])
+        audio = np.asarray(self.codec.decoder(z[:, offset:, :])[0, :, 0], dtype=np.float32)
+        audio = textured(audio, self.seed, self.rasp)
+        end = len(audio) if final else len(audio) - 512
+        start = self.cursor - offset * 512
+        self.cursor = offset * 512 + end
+        self.frames = frames
+        self.tail = audio[end:].copy()
+        return audio[start:end]
+
+
 class Voice:
     def __init__(self):
         import mlx.core as mx
@@ -221,18 +260,14 @@ class Voice:
         from fish_speech_mlx.generate import generate, build_text_suffix, GenerationConfig
         prompt = build_text_suffix(text, self.tokenizer)
         size = len(self.tokenizer.encode(text, add_special_tokens=False))
-        seed = time.monotonic_ns()
-        cursor = 0
+        decoder = PhraseDecoder(self.codec, rasp)
 
         def decode(prefix, final=False):
-            # The causal decoder preserves the already played prefix. Keep
-            # a short tail so a phrase ending on a boundary still has a final packet.
-            nonlocal cursor
-            audio = np.asarray(self.codec(prefix)[0], dtype=np.float32).reshape(-1)
-            end = len(audio) if final else len(audio) - 512
-            if emit and not cancelled() and end > cursor:
-                emit(textured(audio, seed, rasp)[cursor:end], final)
-            cursor = end
+            if cancelled():
+                return
+            audio = decoder.packet(prefix, final)
+            if emit and not cancelled() and len(audio):
+                emit(audio, final)
 
         codes, metrics = generate(self.model, prompt, GenerationConfig(max_new_tokens=420),
                                   voice_cache=self.cache, text_token_count=size, cancelled=cancelled,
