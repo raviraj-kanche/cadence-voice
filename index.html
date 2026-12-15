@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fish · Local voice</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101519;color:#ecf2ef;font:16px -apple-system,BlinkMacSystemFont,sans-serif}
+main{max-width:940px;padding:32px 24px;margin:auto}
+header,aside,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #2d363e;padding-bottom:22px}
+strong{letter-spacing:-.6px;font-size:20px}
+small,footer,#models{color:#a6b2b9;font:13px ui-monospace,monospace}
+section{text-align:center;padding:65px 0 55px;background:radial-gradient(ellipse closest-side,#19363366,transparent)}
+h1{font-size:clamp(30px,5vw,48px);letter-spacing:-1.7px;margin:8px 0;font-weight:500}
+canvas{width:min(100%,560px);height:135px;display:block;margin:18px auto 32px}
+button{border:1px solid #394449;border-radius:32px;padding:14px 21px;background:#1d262b;color:inherit;cursor:pointer;font:inherit}
+button:disabled{opacity:.48;cursor:default}
+button:hover:enabled{border-color:#9ff6da}
+#call{background:#94efce;color:#09281f;font-weight:600;padding-inline:32px}
+#call.live{background:#ffaaa0;color:#341913}
+nav{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+label{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:24px;color:#bbc9c7;font-size:14px}
+#rasp{accent-color:#94efce;width:min(200px,42vw)}
+#ack{accent-color:#94efce}
+output{min-width:3em}
+#notice{color:#ffc298;min-height:22px;margin:14px 0}
+footer{border-block:1px solid #2d363e;padding:20px 0}
+aside{margin:30px 0 12px}aside button{background:none;padding:7px 16px;font-size:14px}
+#history{max-height:300px;overflow:auto;color:#cedbd7;line-height:1.6}
+#history p{padding-left:18px;border-left:2px solid #65bda6}
+</style>
+<main>
+<header><strong>Fish Realtime1-Mini</strong><span id="models">Connecting to local models…</span></header>
+<section>
+<small>ON DEVICE &nbsp; / &nbsp; FULL DUPLEX</small>
+<h1 id="state" aria-live="polite">Loading models</h1>
+<canvas width="1120" height="270"></canvas>
+<nav><button id="mute" disabled>Mute</button><button id="call" disabled>Start call</button><button id="stop" disabled>Stop reply</button></nav>
+<label>Voice rasp <input id="rasp" type="range" min="0" max="100" value="0" title="Applies to the next phrase"><output id="amount" for="rasp">0%</output></label>
+<label><input type="checkbox" id="ack" checked>Brief listening sounds during longer turns</label>
+<div id="notice" role="alert"></div>
+</section>
+<footer><span id="memory">Workers —</span><span id="tick">Detector —</span><span id="latency">Reply —</span><span id="speed">Voice —</span></footer>
+<aside><strong>Spoken replies</strong><button id="clear">Clear conversation</button></aside>
+<div id="history" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const canvas = document.querySelector('canvas')
+const ctx = canvas.getContext('2d')
+const wave = new Uint8Array(256)
+let audio, capture, stream, socket, mic, meter, output, active = false, ready = false
+let turn, finished, line, speaking, nextTime, sources = new Set()
+let micSequence = 0
+let replyGain, ackSource, duckTimer, callerActive = false
+function duck(on) {
+  clearTimeout(duckTimer)
+  if (!replyGain) return
+  const gain = replyGain.gain
+  gain.cancelScheduledValues(audio.currentTime)
+  gain.setTargetAtTime(on ? .23 : 1, audio.currentTime, on ? .012 : .04)
+  if (on) duckTimer = setTimeout(() => duck(false), 650)
+}
+function stopAck() {
+  if (ackSource) ackSource.stop()
+  ackSource = null
+}
+function syncAck() {
+  const enabled = $('ack').checked && stream?.getAudioTracks()[0]?.enabled
+  if (!enabled) stopAck()
+  if (active) send('ack', {value:!!enabled})
+}
+$('ack').checked = localStorage.getItem('listeningSounds') !== 'false'
+$('ack').onchange = () => {
+  localStorage.setItem('listeningSounds', $('ack').checked)
+  syncAck()
+}
+function state(text) { $('state').textContent = text }
+function send(type, data={}) {
+  if (socket?.readyState === 1) socket.send(JSON.stringify({type,id:turn,...data}))
+}
+function flush() {
+  stopAck()
+  duck(false)
+  for (const src of sources) {
+    src.onended = null
+    src.stop()
+  }
+  sources.clear()
+  nextTime = 0
+  speaking = finished = false
+  line = null
+  if (active) state('Listening')
+}
+function end(reason='') {
+  active = false
+  flush()
+  if (socket) {
+    socket.onclose = null
+    socket.close()
+  }
+  stream?.getTracks().forEach(t => t.stop())
+  mic?.disconnect()
+  audio?.close()
+  capture?.close()
+  capture = audio = stream = socket = meter = mic = output = null
+  replyGain = null
+  callerActive = false
+  $('call').className = ''
+  $('call').textContent = 'Start call'
+  $('call').disabled = !ready
+  $('mute').disabled = $('stop').disabled = true
+  $('mute').textContent = 'Mute'
+  $('notice').textContent = reason
+  state(ready ? 'Ready to talk' : 'Loading models')
+}
+function idle() {
+  if (!sources.size && finished) {
+    speaking = false
+    send('playing',{value:false})
+    state('Listening')
+  }
+}
+function source(msg) {
+  const bytes = Uint8Array.from(atob(msg.pcm), c => c.charCodeAt(0))
+  const pcm = new Int16Array(bytes.buffer)
+  const buffer = audio.createBuffer(1, pcm.length, 44100)
+  const channel = buffer.getChannelData(0)
+  for(let i=0;i<pcm.length;i++) channel[i] = pcm[i]/32768
+  const src = audio.createBufferSource()
+  src.buffer = buffer
+  return src
+}
+function acknowledge(msg) {
+  if (speaking || ackSource || !$('ack').checked ||
+      !stream.getAudioTracks()[0].enabled) return
+  const src = ackSource = source(msg)
+  src.connect(output)
+  src.onended = () => { if (ackSource === src) ackSource = null }
+  src.start()
+}
+function play(msg) {
+  stopAck()
+  const src = source(msg)
+  src.connect(replyGain)
+  sources.add(src)
+  src.onended = () => {
+    sources.delete(src)
+    if (msg.id !== turn) return
+    if (msg.text) {
+      send('heard',{index:msg.index})
+      if (!line) line = $('history').appendChild(document.createElement('p'))
+      line.textContent += msg.text + ' '
+      $('history').scrollTop = $('history').scrollHeight
+    }
+    idle()
+  }
+  nextTime = Math.max(audio.currentTime + (speaking ? 0 : .035),nextTime)
+  src.start(nextTime)
+  nextTime += src.buffer.duration
+  if (!speaking) {
+    speaking = true
+    state('Speaking')
+    send('playing',{value:true})
+  }
+}
+function receive({data}) {
+  const msg = JSON.parse(data)
+  if (msg.type === 'flush') {
+    turn = msg.id
+    flush()
+  }
+  if (msg.id !== turn) return
+  switch(msg.type) {
+    case 'ack': acknowledge(msg);break
+    case 'thinking': stopAck(); state('Thinking');break
+    case 'audio': play(msg);break
+    case 'done': finished = true; idle();break
+    case 'error': end(msg.message);break
+    case 'tick': $('tick').textContent = 'Detector '+msg.ms+' ms · '+msg.backlog+' queued';break
+    case 'latency': $('latency').textContent = 'Turn to play '+msg.ms+' ms';break
+    case 'speed': $('speed').textContent = 'Voice '+msg.value+'×';break
+  }
+}
+function updateRasp() {
+  $('amount').value = $('rasp').value + '%'
+  if (active) send('rasp', {voice:'warm', value: Number($('rasp').value)})
+}
+$('rasp').value = localStorage.getItem('warm.rasp') ?? '0'
+$('rasp').oninput = () => {
+  localStorage.setItem('warm.rasp', $('rasp').value)
+  updateRasp()
+}
+updateRasp()
+async function start() {
+  $('call').disabled = true
+  $('notice').textContent = ''
+  state('Connecting')
+  try {
+    audio = new AudioContext({sampleRate:44100,latencyHint:'interactive'})
+    capture = new AudioContext({sampleRate:16000,latencyHint:'interactive'})
+    await Promise.all([audio.resume(), capture.resume()])
+    await capture.audioWorklet.addModule('/mic.js')
+    stream = await navigator.mediaDevices.getUserMedia({audio:{
+      channelCount:1,echoCancellation:{exact:true},noiseSuppression:true,autoGainControl:true}})
+    const track = stream.getAudioTracks()[0]
+    track.onended = () => end('Microphone disconnected')
+    meter = capture.createAnalyser()
+    output = audio.createAnalyser()
+    replyGain = audio.createGain()
+    replyGain.connect(output)
+    output.connect(audio.destination)
+    mic = new AudioWorkletNode(capture,'fish-mic')
+    capture.createMediaStreamSource(stream).connect(meter).connect(mic).connect(capture.destination)
+    socket = new WebSocket('ws://'+location.host+'/call')
+    socket.onmessage = receive
+    socket.onclose = e => end(e.reason || 'Call closed. Check the server or other open tabs.')
+    socket.onopen = () => {
+      active = true
+      syncAck()
+      updateRasp()
+      mic.port.onmessage = ({data}) => {
+        if(socket?.readyState !== 1 || data.sequence !== micSequence) return
+        if ('voice' in data) {
+          callerActive = data.voice
+          if (speaking) duck(callerActive)
+          return
+        }
+        socket.send(data.pcm)
+      }
+      mic.port.postMessage(++micSequence)
+      $('call').textContent = 'End call'
+      $('call').className = 'live'
+      $('call').disabled = $('mute').disabled = $('stop').disabled = false
+      state('Listening')
+    }
+  } catch(err) { end(err.message) }
+}
+$('call').onclick = () => active ? end() : start()
+$('mute').onclick = () => {
+  const track = stream.getAudioTracks()[0]
+  track.enabled = !track.enabled
+  syncAck()
+  $('mute').textContent = track.enabled ? 'Mute' : 'Unmute'
+}
+$('stop').onclick = () => { send('stop'); flush(); turn = null }
+$('clear').onclick = () => {
+  $('history').replaceChildren()
+  if (active) { send('clear'); flush(); turn = null; callerActive = false; mic.port.postMessage(++micSequence) }
+}
+async function poll() {
+  try {
+    const info = await (await fetch('/status')).json()
+    if(info.error) throw Error(info.error)
+    $('memory').textContent = 'Models '+info.memory+' GiB · peak '+info.peak
+    $('memory').title = Object.entries(info.workers).map(([name,value]) => name+' '+value+' GiB').join(' · ')
+    $('models').textContent = ['atd','thinker','voice'].map((r,i)=>
+      (info.ready.includes(r)?'● ':'○ ')+['ATD','Thinker','S2-Pro'][i]).join('   ')
+    ready = info.ready.length === 3
+    if(!audio && ready) { state('Ready to talk'); $('call').disabled = false }
+  } catch(err) { ready = false; end(err.message); state('Server unavailable') }
+  setTimeout(poll,2000)
+}
+function draw(t) {
+  ctx.clearRect(0,0,1120,270)
+  const analyser = speaking ? output : meter
+  analyser?.getByteFrequencyData(wave)
+  for(let i=0;i<100;i++) {
+    const strength = analyser ? wave[Math.abs(i-50)*3]/255 : 0
+    const height = 7+Math.sin(i*.31+t/700)*3+Math.sin(Math.PI*i/100)**2*(20+strength*225)
+    ctx.fillStyle = speaking ? '#aebaff' : '#94efce'
+    ctx.beginPath()
+    ctx.roundRect(11*i+10,135-height/2,6,height,3)
+    ctx.fill()
+  }
+  requestAnimationFrame(draw)
+}
+poll()
+requestAnimationFrame(draw)
+</script></html>

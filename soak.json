@@ -1,0 +1,14 @@
+{
+  "duration_s": 900,
+  "frames_sent": 2812,
+  "ticks": 2812,
+  "replies": 58,
+  "interrupted": 13,
+  "median_turn_to_play_ms": 339.0,
+  "median_detector_ms": 108.0,
+  "detector_p95_ms": 194.0,
+  "max_backlog": 6,
+  "final_backlog": 0,
+  "median_synthesis_speed": 1.35,
+  "peak_worker_rss_gb": 27.8
+}

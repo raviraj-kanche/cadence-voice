@@ -1,0 +1,7 @@
+/.venv/
+/.atd/
+/models/
+/vendor/
+__pycache__/
+.DS_Store
+/.checkpoints/
