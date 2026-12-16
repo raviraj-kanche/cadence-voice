@@ -40,6 +40,7 @@ aside{margin:30px 0 12px}aside button{background:none;padding:7px 16px;font-size
 <nav><button id="mute" disabled>Mute</button><button id="call" disabled>Start call</button><button id="stop" disabled>Stop reply</button></nav>
 <label>Voice rasp <input id="rasp" type="range" min="0" max="100" value="0" title="Applies to the next phrase"><output id="amount" for="rasp">0%</output></label>
 <label><input type="checkbox" id="ack" checked>Brief listening sounds during longer turns</label>
+<small id="inputInfo"></small>
 <div id="notice" role="alert"></div>
 </section>
 <footer><span id="memory">Workers —</span><span id="tick">Detector —</span><span id="latency">Reply —</span><span id="speed">Voice —</span></footer>
@@ -101,6 +102,7 @@ function end(reason='') {
     socket.onclose = null
     socket.close()
   }
+  $('inputInfo').textContent = ''
   stream?.getTracks().forEach(t => t.stop())
   mic?.disconnect()
   audio?.close()
@@ -206,6 +208,9 @@ async function start() {
     stream = await navigator.mediaDevices.getUserMedia({audio:{
       channelCount:1,echoCancellation:{exact:true},noiseSuppression:true,autoGainControl:true}})
     const track = stream.getAudioTracks()[0]
+    const echo = track.getSettings().echoCancellation
+    const echoStatus = echo === true ? 'on' : echo === false ? 'off' : 'unconfirmed'
+    $('inputInfo').textContent = (track.label || 'Microphone') + ' · Echo cancellation ' + echoStatus
     track.onended = () => end('Microphone disconnected')
     meter = capture.createAnalyser()
     output = audio.createAnalyser()
@@ -257,7 +262,7 @@ async function poll() {
     $('memory').textContent = 'Models '+info.memory+' GiB · peak '+info.peak
     $('memory').title = Object.entries(info.workers).map(([name,value]) => name+' '+value+' GiB').join(' · ')
     $('models').textContent = ['atd','thinker','voice'].map((r,i)=>
-      (info.ready.includes(r)?'● ':'○ ')+['ATD','Thinker','S2-Pro'][i]).join('   ')
+      (info.ready.includes(r)?'● ':'○ ')+['ATD '+info.atd_backend.toUpperCase(),'Thinker','S2-Pro'][i]).join('   ')
     ready = info.ready.length === 3
     if(!audio && ready) { state('Ready to talk'); $('call').disabled = false }
   } catch(err) { ready = false; end(err.message); state('Server unavailable') }

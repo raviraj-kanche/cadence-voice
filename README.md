@@ -14,7 +14,7 @@ If you have already run setup, open Terminal in the project directory and run
 
 1. Open [the local app](http://127.0.0.1:8765/) in Chrome if it didn't open there automatically. To skip automatic browser launch, use `./start.sh --no-browser`.
 2. Wait for **Ready to talk**. All three model indicators should be filled.
-3. Click **Start call** and allow microphone access. For the built-in audio setup, select the Mac microphone and speakers. The app requests browser echo cancellation.
+3. Click **Start call** and allow microphone access. For the built-in audio setup, select the Mac microphone and speakers. The call screen shows the microphone name and browser-reported echo cancellation setting.
 4. Ask for a story, then interrupt with “Wait, what’s seven times eight?” The story should stop and the assistant should answer the new question.
 
 The server accepts one call at a time. **End call** releases the microphone and leaves the models loaded for the next call.
@@ -57,6 +57,21 @@ say -v '?' | grep Samantha
 
 [setup.sh](setup.sh) fetches pinned source revisions, patches the MLX speech generator for streaming and cancellation, creates two Python 3.12 environments, downloads the checkpoints, and runs an offline replay. The first setup requires internet access. Use [start.sh](start.sh) for subsequent launches.
 
+## Turn detector backends
+
+The default is **MLX 4-bit**. Choose one command below to select a detector at startup. Stop the previous server first. The model indicators and `/status` show the active backend.
+
+```bash
+./start.sh --atd-backend mlx-4bit
+./start.sh --atd-backend mlx-8bit
+./start.sh --atd-backend mlx-bf16
+./start.sh --atd-backend torch
+```
+
+The MLX versions run in the same Python environment as Thinker and S2-Pro, each in its own worker. They load the original Fish ATD checkpoint and reuse the Thinker package’s mel transform and encoder architecture with ATD weights. The quantized versions convert decoder linear layers in memory at startup. Audio encoding, token embeddings and small delta-rule control projections keep their original precision. Only the required input and turn-token embedding rows stay resident. No converted checkpoint is written to disk.
+
+Use `--atd-backend torch` to return to the previous PyTorch MPS BF16 detector. Setup retains its separate `.atd` environment. All four choices use the same voice, 320 ms frames, Fish turn rules and Cadence interruption thresholds.
+
 ## Voice and controls
 
 The default voice uses [warm.wav](voices/warm.wav) and its [matching transcript](voices/warm.txt). The voice model receives a standard American English accent cue and a delivery cue for [everyday conversation](voices/everyday.wav), [gentle support](voices/gentle.wav), [playful replies](voices/playful.wav), or [clear instructions](voices/clear.wav). The first long gentle phrase can include a soft inhale. Pronunciation and expression can vary by sentence.
@@ -77,7 +92,7 @@ Audio flows in both directions at once. The assistant uses a cascade with an int
 
 | Stage | Local model | Role |
 | --- | --- | --- |
-| Turn detection | [Realtime1-Mini ATD](https://huggingface.co/fishaudio/realtime1-mini-atd) · PyTorch MPS BF16 | Monitors microphone audio during playback and signals speech, turn endings, and interruptions. |
+| Turn detection | [Realtime1-Mini ATD](https://huggingface.co/fishaudio/realtime1-mini-atd) · MLX 4-bit by default | Monitors microphone audio during playback and signals speech, turn endings, and interruptions. |
 | Response | [Realtime1-Mini Thinker](https://huggingface.co/pratikgx/realtime1-mini-thinker-mlx-4bit) · MLX 4-bit | Takes speech and conversation context as input and generates text phrases. |
 | Speech | [Fish Audio S2-Pro](https://huggingface.co/mlx-community/fish-audio-s2-pro-bf16) · MLX INT4 at load time | Synthesizes each phrase using the voice reference and streams audio back to the browser. |
 
@@ -93,9 +108,7 @@ The server allows one listening sound per open turn with about 30 seconds betwee
 
 ## Performance on Apple Silicon
 
-On a 128 GB M4 Max, the three workers used **33.8 GiB at idle**, down from 50.3 GiB before the update. Cadence now loads the turn detector directly in BF16 and limits how much earlier audio the waveform decoder recomputes when rasp is off.
-
-In one muted Chrome replay after restart, worker memory peaked at 35.7 GiB and macOS memory pressure stayed normal. Chrome scheduled the first audio 154 ms after turn confirmation. This excludes the time to detect the end of speech and physical speaker delay. See [benchmark notes](BENCHMARK.md) for the separate interruption test and remaining limits.
+On a 128 GB M4 Max, MLX 4-bit ATD reduced the three workers’ idle footprint from 33.8 GiB to **27.5 GiB**. In the short replay the median detector time fell from 109 ms to **41 ms**, and the server canceled playback after **355 ms**. The reply synthesized at 2.01× playback speed. A 15-minute replay processed all 2,812 frames with 58 replies, 11 interruptions, 30.7 GiB peak memory and a median synthesis speed of 2.18×. See [benchmark notes](BENCHMARK.md) for comparisons and test limits.
 
 ## Verification
 
@@ -108,11 +121,11 @@ In one muted Chrome replay after restart, worker memory peaked at 35.7 GiB and m
 | 15-minute replay | Start the server, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |
 | Built-in audio | Start a real call in Chrome. Listen without speaking, say “mm-hmm” during a reply, then interrupt with a new question. | Check for self-triggering, unwanted stops, and how quickly the speakers actually go quiet. |
 
-The recorded short replay matched all 26 detector decisions and sent a playback cancellation 404 ms after simulated speech began with another call sharing the GPU. This was one software measurement. Room acoustics, echo cancellation, and physical speaker delay require a live test. See [BENCHMARK.md](BENCHMARK.md) for methodology and the limitations of the older memory measurements.
+All four backends matched the 26 official reference decisions. In a separate test, directly feeding the recorded “mm-hmm” clip as microphone input triggered an early cancellation on every backend before Fish recognized the acknowledgment. Real-room echo suppression and audible interruption timing require a live test.
 
 ## Troubleshooting
 
 - **Server unavailable or models still loading.** Check the server terminal and [model status](http://127.0.0.1:8765/status). If files are missing, stop the server and rerun `./setup.sh` with internet access.
 - **Call closes immediately.** End any call in another tab or wait for the replay to finish. Use the local app URL above.
 - **No microphone or repeated self-interruptions.** Check Chrome’s site permission, macOS microphone access, and the selected input and output devices. Lower speaker volume and repeat the built-in audio check.
-- **High memory pressure.** Run only one server or offline check at a time. The optimized workers peaked at 36.4 GiB in a short replay. Earlier versions used about 52 GiB. The server unloads them when sampled usage reaches 72 GiB. Brief peaks can exceed that threshold. Free memory and restart the server after an unload.
+- **High memory pressure.** Run only one server or offline check at a time. The MLX 4-bit workers peaked at 29.8 GiB in a short replay. Earlier versions used about 52 GiB. The server unloads them when sampled usage reaches 72 GiB. Brief peaks can exceed that threshold. Free memory and restart the server after an unload.

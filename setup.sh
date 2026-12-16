@@ -35,9 +35,12 @@ p.write_text(code)
 PY
 [[ -x .venv/bin/python ]] || uv venv --python 3.12 .venv
 [[ -x .atd/bin/python ]] || uv venv --python 3.12 .atd
-uv pip install --python .venv/bin/python 'mlx==0.32.4' 'mlx-lm==0.32.2' 'transformers==5.19.0' -e ./vendor/speech fastapi uvicorn websockets scipy
+uv pip install --python .venv/bin/python 'mlx==0.32.4' 'mlx-lm==0.32.2' 'transformers==5.19.0' -e ./vendor/speech fastapi uvicorn websockets scipy soundfile
 hf download fishaudio/realtime1-mini-atd --revision 86d58f08907d3c9f304eff936109f586516fb2d2 --local-dir models/atd
 uv pip install --python .atd/bin/python torch==2.15.0 numpy soundfile scipy safetensors transformers==5.19.0
 hf download pratikgx/realtime1-mini-thinker-mlx-4bit --revision 43cd3f7efb4755a8f60a74d754e295e459ca756d --exclude '__pycache__/*' --local-dir models/thinker
 hf download mlx-community/fish-audio-s2-pro-bf16 --revision eccd57bf5c1ebc13cb2f993df867f4e49931a36a --local-dir models/speech
+# Verify the pinned MLX audio front end before loading the three workers.
+test -f models/thinker/audio_encoder.py
+test -f models/thinker/fish_mel.py
 ./start.sh --check

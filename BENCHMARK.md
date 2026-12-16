@@ -1,6 +1,35 @@
 # Fish Realtime1-Mini on Apple M4 Max
 
-Tested December 14–15, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. The Thinker ran in MLX 4-bit, S2-Pro in MLX INT4, and the official detector in PyTorch MPS BF16 with eight-token delta-rule chunks. The detector gets priority during concurrent generation.
+Tested December 14–16, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
+
+## Phase 3.5 detector comparison
+
+On December 16, each backend ran separately on the same Mac with the same audio. The isolated test measures the detector alone. The three-worker replay interrupts a story and asks for seven times eight. Each configuration matched all 26 decoded fixture tokens, canceled the story during playback, answered “Fifty-six” and had zero queued detector frames at the sampled ticks.
+
+| ATD | Isolated median | Three-worker median / p95 | Idle / peak GiB | Interrupt to flush | Synthesis |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PyTorch MPS BF16 | 63.6 ms | 109 / 124 ms | 33.8¹ / 35.8 | 388 ms | 1.76× |
+| MLX BF16 | 35.2 ms | 43 / 57 ms | 32.4 / 34.1 | 359 ms | 1.91× |
+| MLX 8-bit | 33.4 ms | 41.5 / 62 ms | 29.2 / 32.1 | 367 ms | 1.99× |
+| MLX 4-bit | 32.5 ms | 41 / 54 ms | 27.5 / 29.8 | 355 ms | 2.01× |
+
+¹ PyTorch idle memory is the preceding Phase 3 measurement. All other measurements in the table are from December 16. Memory is the sum of macOS physical footprints for the three workers. The short checks sample memory after loading and during replay. Startup conversion can temporarily use more memory.
+
+These are single trials. The small timing differences between MLX variants may be noise. MLX 4-bit used the least memory. Its 355 ms cancellation missed the sub-350 ms target. The replay aligns speech onset with the start of a 320 ms frame and measures delivery of a software flush. First-frame alignment, real acoustics and speaker buffering affect what someone hears. Synthesis speed here covers one short answer.
+
+### Detector behavior
+
+Run `.venv/bin/python check_atd.py mlx-4bit` with the server stopped. Repeat with `mlx-8bit` and `mlx-bf16`, then run `.atd/bin/python check_atd.py torch`. These tests use the official sample, silence, playback overlap, the local acknowledgment clip and forced quiet and hard context resets. A fixture match measures decoded decisions on this sample only. Raw logits can differ across backends.
+
+All four configurations detected a new speaker during playback and preserved the chunk counter across both context resets. Directly injecting `voices/mm-hmm.wav` as caller audio during playback exposed an existing false interruption. Cadence's fast interruption rule fired on the first speech frame. Fish classified the next frame as a backchannel. No new user turn opened. The check reports this warning separately and rejects an unexpected turn start. The test bypasses the microphone and browser echo cancellation.
+
+### MLX 4-bit sustained replay and browser check
+
+The [900-second WebSocket replay](soak.json) returned 2,812 detector results for 2,812 frames. It produced 58 replies and counted 11 flushes during simulated playback. Detector time was 41 ms median and 55 ms p95. The queue reached one frame and ended empty. Median synthesis was 2.18×. Median confirmed turn end to simulated playback was 368.5 ms, compared with 339 ms in the older December 14 run. Detector improvement alone does not establish a faster end-to-end reply.
+
+Worker footprint peaked at 30.7 GiB and returned to 27.3 GiB after the replay. Swap showed 44.38 MB at the start, midpoint and end. macOS reported normal pressure at the midpoint and end. The 4-bit option became the default based on fixture parity, memory and sustained throughput. The original fallback remains available via `./start.sh --atd-backend torch`.
+
+A muted Chrome call using prerecorded input returned “The capital city of Japan is Tokyo.” Chrome reported echo cancellation enabled on its fake input, 62 ms from confirmed turn end to scheduled playback and 2.14× synthesis. Mute, stop, clear and hangup returned the page to ready. This check cannot verify physical echo suppression or speaker latency.
 
 ## Phase 3 memory and playback
 

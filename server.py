@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import ctypes
 import base64
@@ -19,7 +20,7 @@ if __name__ == "__mp_main__":
     for directory in site.getsitepackages():
         site.addsitedir(directory)
 import numpy as np
-from workers import worker
+from workers import DEFAULT_ATD, worker
 
 
 class Usage(ctypes.Structure):
@@ -43,7 +44,8 @@ def footprint(pid):
 
 
 class Pool:
-    def __init__(self):
+    def __init__(self, atd_backend=DEFAULT_ATD):
+        self.atd_backend = atd_backend
         self.results = mp.Queue()
         self.version = mp.Value("q", 0)
         self.detecting = mp.Event()
@@ -57,9 +59,11 @@ class Pool:
 
     def start(self):
         for role in ("atd", "thinker", "voice"):
-            mp.set_executable(".atd/bin/python" if role == "atd" else sys.executable)
+            torch_worker = role == "atd" and self.atd_backend == "torch"
+            mp.set_executable(".atd/bin/python" if torch_worker else sys.executable)
             inbox = self.queues[role] = mp.Queue()
-            process = mp.Process(target=worker, args=(role, inbox, self.results, self.version, self.detecting), daemon=True)
+            args = (role, inbox, self.results, self.version, self.detecting, self.atd_backend)
+            process = mp.Process(target=worker, args=args, daemon=True)
             process.start()
             self.processes[role] = process
         mp.set_executable(sys.executable)
@@ -91,7 +95,7 @@ class Pool:
         self.peak = max(total, self.peak)
         if total >= 72:
             self.failure = "Worker memory reached 72 GiB. Models unloaded. Restart the server."
-        return dict(ready=sorted(self.ready), error=self.failure, memory=round(total, 1),
+        return dict(atd_backend=self.atd_backend, ready=sorted(self.ready), error=self.failure, memory=round(total, 1),
                     peak=round(self.peak, 1), workers={k: round(v/1024**3, 1) for k,v in sizes.items()})
 
     async def monitor(self):
@@ -307,7 +311,7 @@ class Call:
                 self.history = self.history[-5:]
 
 
-def serve(pool):
+def serve(pool, no_browser=False):
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
     from fastapi.responses import FileResponse
     from contextlib import asynccontextmanager
@@ -318,7 +322,7 @@ def serve(pool):
     async def lifespan(app):
         task = asyncio.create_task(pool.dispatch())
         monitor = asyncio.create_task(pool.monitor())
-        if "--no-browser" not in sys.argv:
+        if not no_browser:
             asyncio.get_running_loop().call_later(1, webbrowser.open, "http://127.0.0.1:8765")
         try:
             yield
@@ -381,13 +385,19 @@ def serve(pool):
 
 if __name__ == "__main__":
     mp.set_start_method("spawn")
-    pool = Pool()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--atd-backend", choices=("torch", "mlx-bf16", "mlx-8bit", "mlx-4bit"),
+                        default=DEFAULT_ATD, help="Turn detector backend (default %(default)s)")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    pool = Pool(args.atd_backend)
     try:
         pool.start()
-        if "--check" in sys.argv:
+        if args.check:
             from benchmark import check
             asyncio.run(check(pool))
         else:
-            serve(pool)
+            serve(pool, args.no_browser)
     finally:
         pool.close()

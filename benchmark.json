@@ -1,16 +1,18 @@
 {
+  "atd_backend": "mlx-4bit",
+  "idle_gib": 27.5,
   "atd_matches": 26,
   "fixture_size": 26,
-  "detector_median_ms": 87.5,
-  "detector_p95_ms": 173,
+  "detector_median_ms": 41.0,
+  "detector_p95_ms": 54,
   "max_backlog": 0,
   "voice_speed": [
-    1.61
+    2.01
   ],
   "turn_to_audio_ms": [
-    1588,
-    231
+    249,
+    5
   ],
-  "peak_worker_footprint_gib": 36.4,
-  "interrupt_to_flush_ms": 404
+  "peak_worker_footprint_gib": 29.8,
+  "interrupt_to_flush_ms": 355
 }

@@ -29,6 +29,7 @@ async def check(pool):
                 if status["error"]:
                     raise RuntimeError(status["error"])
                 await asyncio.sleep(.25)
+        idle = pool.status()["memory"]
         samples, rate = sf.read("models/atd/examples/sample_speech.wav", dtype="float32")
         assert rate == 16000
         fixture = Path("models/atd/examples/reference_chunks_preroll4.jsonl")
@@ -101,7 +102,7 @@ async def check(pool):
                         onset = until
                         audio = bytearray(bytes(10240) + second)
                     elif stopped and msg["text"]:
-                        report = dict(atd_matches=matches, fixture_size=len(reference),
+                        report = dict(atd_backend=pool.atd_backend, idle_gib=idle, atd_matches=matches, fixture_size=len(reference),
                                       detector_median_ms=float(np.median(timings)),
                                       detector_p95_ms=round(float(np.percentile(timings,95))),
                                       max_backlog=max(backlog), voice_speed=speeds,
@@ -109,6 +110,8 @@ async def check(pool):
                                       interrupt_to_flush_ms=round((stopped-onset)*1000))
                         print(json.dumps(report, indent=2))
                         Path("benchmark.json").write_text(json.dumps(report, indent=2) + "\n")
+                        if matches != len(reference):
+                            raise RuntimeError("ATD reference mismatch")
                         return
                 elif kind == "error":
                     raise RuntimeError(msg)

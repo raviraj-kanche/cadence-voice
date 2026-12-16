@@ -81,7 +81,20 @@ async def replay(seconds=900):
                 until = max(until,time.monotonic()) + len(base64.b64decode(event["pcm"]))/88200
                 if event["text"]:
                     played.append((until,current,event["index"],event["text"]))
-        report = dict(duration_s=seconds, frames_sent=frame, ticks=len(detector),
+        # Give the final frame a chance to finish when sent near the deadline.
+        async with asyncio.timeout(5):
+            while len(detector) < frame:
+                event = json.loads(await ws.recv())
+                if event["type"] == "error":
+                    raise RuntimeError(event["message"])
+                if event["type"] == "tick":
+                    detector.append(event["ms"])
+                    pending.append(event["backlog"])
+        with urllib.request.urlopen("http://127.0.0.1:8765/status") as status:
+            info = json.load(status)
+        memory.append(info["peak"])
+        report = dict(atd_backend=info["atd_backend"], duration_s=seconds,
+                      frames_sent=frame, ticks=len(detector),
                       replies=len(replies), interrupted=interrupted,
                       median_turn_to_play_ms=statistics.median(latency),
                       median_detector_ms=statistics.median(detector),

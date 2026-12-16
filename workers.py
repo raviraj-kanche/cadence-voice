@@ -12,6 +12,8 @@ import multiprocessing as mp
 import numpy as np
 
 
+DEFAULT_ATD = "mlx-4bit"
+
 DELIVERY = {
     "gentle": "[softly, slightly breathy, unhurried]",
     "playful": "[with a playful smile, lively pace]",
@@ -38,17 +40,26 @@ def voiced_phrases(phrases):
 
 
 class Detector:
-    def __init__(self):
+    def __init__(self, backend=DEFAULT_ATD):
         sys.path[:0] = ["models/atd", "vendor/realtime/realtime/atd_server"]
+        from events import TurnEvents, SHORT
+        self.events = TurnEvents
+        self.short = SHORT
+        if backend == "torch":
+            self._load_torch()
+        else:
+            from mlx_atd import MlxAtd
+            self.engine = MlxAtd(backend)
+        self.engine.step(np.zeros(5360, np.float32))
+        self.reset()
+
+    def _load_torch(self):
         from streaming_engine import AtdStreamingEngine, AutoModel
         from unittest.mock import patch
-        from events import TurnEvents, SHORT
         from functools import partial
         from transformers.models.qwen3_5 import modeling_qwen3_5 as qwen
         import torch
 
-        self.events = TurnEvents
-        self.short = SHORT
         # The pinned engine requests FP32 on all non-CUDA devices. Override
         # only its checkpoint load, before the first transfer to unified memory.
         load = AutoModel.from_pretrained
@@ -62,8 +73,6 @@ class Detector:
         # triangular solve to 64 and keep the original weight precision.
         qwen.torch_chunk_gated_delta_rule = partial(qwen.torch_chunk_gated_delta_rule, chunk_size=8)
         self.engine.dtype = torch.bfloat16
-        self.engine.step(np.zeros(5360, np.float32))
-        self.reset()
 
     def reset(self):
         self.engine.reset()
@@ -279,7 +288,7 @@ class Voice:
         decode(codes, final=True)
 
 
-def worker(role, inbox, outbox, generation, detecting):
+def worker(role, inbox, outbox, generation, detecting, atd_backend):
     # Queues may remain open after an abrupt server exit. Release Metal
     # allocations even if the worker is blocked waiting for its next job.
     def watch_parent():
@@ -288,14 +297,14 @@ def worker(role, inbox, outbox, generation, detecting):
 
     threading.Thread(target=watch_parent, daemon=True).start()
     try:
-        if role == "atd":
+        if role == "atd" and atd_backend == "torch":
             import torch
             clear_cache = torch.mps.empty_cache
         else:
             import mlx.core as mx
             mx.set_cache_limit(512 * 1024**2)
             clear_cache = mx.clear_cache
-        engine = {"atd": Detector, "thinker": Thinker, "voice": Voice}[role]()
+        engine = Detector(atd_backend) if role == "atd" else {"thinker": Thinker, "voice": Voice}[role]()
         clear_cache()
         outbox.put(("ready", role, os.getpid()))
         while True:
