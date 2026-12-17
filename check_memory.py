@@ -1,0 +1,181 @@
+"""Offline end-to-end check. Owns two server lifetimes and one temporary directory."""
+import asyncio
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from websockets.asyncio.client import connect
+from benchmark import question
+
+URL = "http://127.0.0.1:8765"
+
+
+def status():
+    with urllib.request.urlopen(URL + "/status", timeout=3) as response:
+        info = json.load(response)
+    assert info["test_memory"] and not info["error"], info
+    return info
+
+
+def manage(action="list", **kwargs):
+    assert status()["test_memory"]
+    body = json.dumps(dict(action=action, **kwargs)).encode()
+    request = urllib.request.Request(URL+"/memory", body,
+                                     {"Origin": URL, "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response)
+
+
+@contextmanager
+def server(directory):
+    with socket.socket() as test:
+        if not test.connect_ex(("127.0.0.1", 8765)):
+            raise RuntimeError("Stop the existing Cadence server before the memory test")
+    command = """import multiprocessing as mp,sys
+from pathlib import Path
+from types import SimpleNamespace
+from server import run,DEFAULT_ATD
+mp.set_start_method('spawn')
+run(SimpleNamespace(atd_backend=DEFAULT_ATD,check=False,no_browser=True),Path(sys.argv[1]))
+"""
+    process = subprocess.Popen([sys.executable, "-c", command, directory],
+                               env=dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+                                        TOKENIZERS_PARALLELISM="false"))
+    try:
+        deadline = time.monotonic()+180
+        while process.poll() is None and time.monotonic() < deadline:
+            try:
+                if len(status()["ready"]) == 3:
+                    break
+            except urllib.error.URLError:
+                pass
+            time.sleep(.4)
+        else:
+            raise RuntimeError("Test server failed to start")
+        yield
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+async def call(text, private=False, timings=None):
+    mode = "private" if private else "test"
+    samples = bytes(32000) + question(text) + bytes(32000*4)
+    async with connect("ws://127.0.0.1:8765/call?memory="+mode, origin=URL) as ws:
+        async def send():
+            offset = 0
+            while offset < len(samples):
+                size = 10240 if offset else 10720
+                await asyncio.sleep(size/32000)
+                await ws.send(samples[offset:offset+size].ljust(size, b"\0"))
+                offset += size
+        sender = asyncio.create_task(send())
+        spoken = []
+        confirmed = None
+        try:
+            async with asyncio.timeout(35):
+                while True:
+                    msg = json.loads(await ws.recv())
+                    if msg["type"] == "error":
+                        raise RuntimeError(msg)
+                    if msg["type"] == "thinking":
+                        confirmed = time.monotonic()
+                    if msg["type"] == "audio" and confirmed is not None:
+                        if timings is not None:
+                            timings.append(round(1000*(time.monotonic()-confirmed)))
+                        confirmed = None
+                    if msg["type"] == "audio" and msg["text"]:
+                        spoken.append(msg["text"])
+                        await ws.send(json.dumps(dict(type="heard", id=msg["id"], index=msg["index"])))
+                    if msg["type"] == "done" and spoken:
+                        break
+        finally:
+            sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
+    await asyncio.sleep(.4)
+    async with asyncio.timeout(20):
+        while status()["jobs_pending"]:
+            await asyncio.sleep(.2)
+    print(text, "→", *spoken, flush=True)
+    return " ".join(spoken).lower()
+
+
+def check_search():
+    """A target outside the five-note preload must be found by topic."""
+    from memory_store import Store
+    with tempfile.TemporaryDirectory(prefix="cadence-search-") as directory:
+        store = Store(directory)
+        for i, (topic, value) in enumerate((
+            ("coffee", "Prefers coffee with cinnamon"),
+            ("garden", "Grows tomatoes"), ("sport", "Likes tennis"),
+            ("music", "Listens to jazz"), ("pet", "Has a cat named Milo"),
+            ("hobby", "Plays chess"), ("travel", "Planning a trip to Japan")
+        )):
+            store.record(str(i), json.dumps(dict(sensitive=False, facts={topic:value})))
+        assert "cinnamon" not in str(store.recall())
+        assert "cinnamon" in str(store.recall("coffee preference"))
+        store.db.close()
+        with server(directory):
+            reply = asyncio.run(call("Do you remember how I like my coffee?"))
+            assert "cinnamon" in reply, reply
+            print("Recall beyond the five-note preload passed")
+
+
+def check():
+    with tempfile.TemporaryDirectory(prefix="cadence-restart-") as directory:
+        with server(directory):
+            asyncio.run(call("Remember that I prefer black coffee."))
+            entries = manage()
+            print(entries, flush=True)
+            assert any("black coffee" in e["text"].lower() for e in entries)
+        with server(directory):
+            assert entries == manage()
+            reply = asyncio.run(call("How do I like my coffee?"))
+            assert "black" in reply
+            before = manage()
+            reply = asyncio.run(call("How do I like my coffee?", private=True))
+            assert "black coffee" not in reply and manage() == before
+            asyncio.run(call("Remember that my favorite planet is Jupiter.", private=True))
+            assert manage() == before
+            asyncio.run(call("Actually I prefer my coffee with oat milk now."))
+            entries = manage()
+            print(entries, flush=True)
+            assert "oat" in str(entries).lower() and "black coffee" not in str(entries).lower()
+            asyncio.run(call("Forget my coffee preference."))
+            assert not any(e["kind"] == "fact" and "oat" in e["text"].lower() for e in manage())
+            assert not status()["memory_failures"]
+            print("Restart, recall, private mode, correction and forgetting passed", flush=True)
+            if "--timings" in sys.argv:
+                latency_check()
+
+
+def latency_check():
+    normal, private = [], []
+    questions = ["What is the capital of Japan?", "What is seven times eight?",
+                 "What color is grass?", "Name a planet with rings.", "What is the largest ocean?"]
+    for i, text in enumerate(questions):
+        for hidden in (bool(i % 2), not bool(i % 2)):
+            asyncio.run(call(text, private=hidden, timings=private if hidden else normal))
+    assert len(normal) == len(private) == len(questions)
+    print("Normal / private latency (ms)", normal, private,
+          "median difference", statistics.median(normal)-statistics.median(private))
+
+
+if __name__ == "__main__":
+    if "--search" in sys.argv:
+        check_search()
+    else:
+        check()

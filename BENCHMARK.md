@@ -1,6 +1,46 @@
 # Fish Realtime1-Mini on Apple M4 Max
 
-Tested December 14–16, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
+Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
+
+## Phase 4 local memory
+
+All December 17 tests used synthetic speech and temporary local databases. The three-worker footprint measures ATD, Thinker and S2-Pro. It excludes the Python server, MiniLM inside that server, the browser and other system memory.
+
+### Recall and privacy
+
+`.venv/bin/python check_memory.py --timings` saved a black coffee preference, restarted the entire server with the same temporary database and recalled the preference on the first turn. Two private calls did not change the saved records. A normal call replaced the preference with oat milk. A spoken request removed the fact. `.venv/bin/python check_memory.py --search` verified retrieval of a cinnamon preference after six newer facts pushed it out of the starting context. These cases exercise real model inference on macOS Samantha audio. They do not guarantee recognition of every phrasing or detection of all sensitive information.
+
+### Ordinary reply timing
+
+Each question ran in a new call with memory enabled and in a private call, alternating which mode ran first. The client measured milliseconds between receiving turn confirmation and the first audio packet. Eager drafting can do most of the work before turn confirmation. These times exclude turn detection and physical playback.
+
+| Question | Memory on | Private |
+| --- | ---: | ---: |
+| Capital of Japan | 5 | 42 |
+| Seven times eight | 2 | 5 |
+| Color of grass | 2 | 155 |
+| Planet with rings | 121 | 154 |
+| Largest ocean | 122 | 77 |
+
+The median paired difference was −33 ms. These five pairs met the target of less than 50 ms added median latency. Response length, wording and eager drafting varied, so the sample cannot establish a speedup. The fixed instruction prefix is cached from a synthetic prompt at startup. Search results and caller content are excluded from this reusable cache. Explicit searches can take an additional inference pass.
+
+### Short replay
+
+The [short replay](benchmark.json) matched 26/26 official detector decisions. It completed two memory jobs and answered “Fifty-six” after an interruption. Median detector time was 39.5 ms and p95 was 43 ms. The flush took 365 ms, 10 ms longer than the previous short run. The short answer synthesized at 1.95×. Idle workers measured 27.6 GiB and their sampled peak was 30.3 GiB.
+
+### Sustained replay
+
+The [final 900-second replay](soak.json) completed all 58 memory jobs with zero failures and none pending after disconnect. The isolated test server shut down and the temporary database was discarded. Both runs used the same synthetic conversation schedule. These are single runs and do not isolate every cause of timing changes.
+
+| Metric | Phase 3.5 | Phase 4 |
+| --- | ---: | ---: |
+| Detector frames returned | 2,812 / 2,812 | 2,812 / 2,812 |
+| Replies / interruptions | 58 / 11 | 58 / 11 |
+| Detector median / p95 | 41 / 55 ms | 41 / 48 ms |
+| Peak / final queue | 1 / 0 | 0 / 0 |
+| Median turn confirmation to simulated playback | 368.5 ms | 266.5 ms |
+| Median synthesis speed | 2.18× | 2.20× |
+| Peak worker footprint | 30.7 GiB | 31.0 GiB |
 
 ## Phase 3.5 detector comparison
 
@@ -25,7 +65,7 @@ All four configurations detected a new speaker during playback and preserved the
 
 ### MLX 4-bit sustained replay and browser check
 
-The [900-second WebSocket replay](soak.json) returned 2,812 detector results for 2,812 frames. It produced 58 replies and counted 11 flushes during simulated playback. Detector time was 41 ms median and 55 ms p95. The queue reached one frame and ended empty. Median synthesis was 2.18×. Median confirmed turn end to simulated playback was 368.5 ms, compared with 339 ms in the older December 14 run. Detector improvement alone does not establish a faster end-to-end reply.
+The December 16 WebSocket replay returned 2,812 detector results for 2,812 frames. It produced 58 replies and counted 11 flushes during simulated playback. Detector time was 41 ms median and 55 ms p95. The queue reached one frame and ended empty. Median synthesis was 2.18×. Median confirmed turn end to simulated playback was 368.5 ms, compared with 339 ms in the older December 14 run. Detector improvement alone does not establish a faster end-to-end reply.
 
 Worker footprint peaked at 30.7 GiB and returned to 27.3 GiB after the replay. Swap showed 44.38 MB at the start, midpoint and end. macOS reported normal pressure at the midpoint and end. The 4-bit option became the default based on fixture parity, memory and sustained throughput. The original fallback remains available via `./start.sh --atd-backend torch`.
 
@@ -48,7 +88,7 @@ In one muted Chrome replay using prerecorded speech, the three workers peaked at
 
 The detector now loads BF16 weights before moving them to Metal. The previous path first moved FP32 weights to Metal. Three isolated detector passes each reproduced 26 of 26 fixture decisions at about 10 GiB of physical footprint. The original live detector used 26.5 GiB.
 
-The [three-worker replay](benchmark.json) peaked at 36.4 GiB, down from 52.2 GiB. Turn detection matched 26 of 26 decisions. The first two turn-to-audio times were 1,588 ms and 231 ms, with a 404 ms interruption and 1.61× synthesis on the completed answer. Another server was running an open call on the same GPU. These timings do not establish an end-to-end speedup.
+The December 15 three-worker replay peaked at 36.4 GiB, down from 52.2 GiB. Turn detection matched 26 of 26 decisions. The first two turn-to-audio times were 1,588 ms and 231 ms, with a 404 ms interruption and 1.61× synthesis on the completed answer. Another server was running an open call on the same GPU. These timings do not establish an end-to-end speedup.
 
 Run `.venv/bin/python check_decoder.py` to compare the previous full-prefix decoder with the new implementation. For 245 synthetic codec frames, the repeated trial took 2.503 seconds for full decoding and 0.616 seconds for the optimized decoder. The peak absolute difference was about 0.0000006 on normalized samples. These times exclude text generation and speech token generation. With rasp enabled, the filter still uses the full waveform to preserve continuity.
 
@@ -69,7 +109,7 @@ A separate muted Chrome test with simulated server messages and prerecorded inpu
 
 ## Reproduction
 
-Run `./setup.sh` on a fresh installation with uv, hf, Git, Python 3 and FFmpeg. It downloads about 42 GB of checkpoints and runs the offline check. Use `./start.sh --check` to repeat the short test with the server stopped. Start with `./start.sh`, then run `.venv/bin/python soak.py` while the server is idle to repeat the 15-minute test. The server accepts one call at a time. Both checks use macOS Samantha to generate caller audio.
+Run `./setup.sh` on a fresh installation with uv, hf, Git, Python 3 and FFmpeg. It downloads about 42 GB of checkpoints and runs the offline check. Use `./start.sh --check` to repeat the short test with the server stopped. Start with `./start.sh --test-memory --no-browser`, then run `.venv/bin/python soak.py` while the server is idle to repeat the 15-minute test. The server accepts one call at a time. Both checks use macOS Samantha to generate caller audio.
 
 For the acoustic check, use Chrome with the MacBook microphone and speakers selected. Start a call and grant microphone access. Ask for a long story, say “mm-hmm,” then interrupt with a new question. Confirm that the acknowledgment lets the story continue, the new question stops it, and speaker output alone never triggers a turn. End the call to release the microphone.
 

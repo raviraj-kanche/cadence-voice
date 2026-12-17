@@ -50,6 +50,11 @@ async def check(pool):
         print(f"ATD fixture {matches}/{len(reference)}")
         task = asyncio.create_task(pool.dispatch())
         call = pool.call = Call(pool)
+        if not pool.testing:
+            raise RuntimeError("Benchmark requires an isolated memory store")
+        await pool.memory.open(call)
+        if call.notes is None:
+            raise RuntimeError("Memory could not start")
         first = question("Please tell me a short story about a penguin who lives in Paris.")
         second = question("Stop. What is seven times eight? Just tell me the number.")
         audio = bytearray(bytes(32000) + first)
@@ -102,7 +107,14 @@ async def check(pool):
                         onset = until
                         audio = bytearray(bytes(10240) + second)
                     elif stopped and msg["text"]:
-                        report = dict(atd_backend=pool.atd_backend, idle_gib=idle, atd_matches=matches, fixture_size=len(reference),
+                        call.control(dict(type="heard", id=msg["id"], index=msg["index"]))
+                        call.cancel()
+                        async with asyncio.timeout(20):
+                            while pool.memory.pending:
+                                await asyncio.sleep(.05)
+                        if pool.memory.failures or not pool.memory.saved:
+                            raise RuntimeError("Isolated memory processing failed")
+                        report = dict(memory_jobs=pool.memory.saved, atd_backend=pool.atd_backend, idle_gib=idle, atd_matches=matches, fixture_size=len(reference),
                                       detector_median_ms=float(np.median(timings)),
                                       detector_p95_ms=round(float(np.percentile(timings,95))),
                                       max_backlog=max(backlog), voice_speed=speeds,

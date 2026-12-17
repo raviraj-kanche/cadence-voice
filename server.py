@@ -1,4 +1,5 @@
 import argparse
+import tempfile
 import asyncio
 import ctypes
 import base64
@@ -49,6 +50,10 @@ class Pool:
         self.results = mp.Queue()
         self.version = mp.Value("q", 0)
         self.detecting = mp.Event()
+        self.synthesizing = mp.Event()
+        self.epoch = mp.Value("q", 0)
+        self.memory = None
+        self.testing = False
         self.queues = {}
         self.processes = {}
         self.ready = set()
@@ -62,7 +67,8 @@ class Pool:
             torch_worker = role == "atd" and self.atd_backend == "torch"
             mp.set_executable(".atd/bin/python" if torch_worker else sys.executable)
             inbox = self.queues[role] = mp.Queue()
-            args = (role, inbox, self.results, self.version, self.detecting, self.atd_backend)
+            args = (role, inbox, self.results, self.version, self.detecting,
+                    self.atd_backend, self.epoch, self.synthesizing)
             process = mp.Process(target=worker, args=args, daemon=True)
             process.start()
             self.processes[role] = process
@@ -95,7 +101,12 @@ class Pool:
         self.peak = max(total, self.peak)
         if total >= 72:
             self.failure = "Worker memory reached 72 GiB. Models unloaded. Restart the server."
-        return dict(atd_backend=self.atd_backend, ready=sorted(self.ready), error=self.failure, memory=round(total, 1),
+        return dict(test_memory=self.testing,
+                    memory_warning=self.memory.warning if self.memory else "",
+                    jobs_pending=self.memory.pending if self.memory else 0,
+                    jobs_processed=self.memory.saved if self.memory else 0,
+                    memory_failures=self.memory.failures if self.memory else 0,
+                    atd_backend=self.atd_backend, ready=sorted(self.ready), error=self.failure, memory=round(total, 1),
                     peak=round(self.peak, 1), workers={k: round(v/1024**3, 1) for k,v in sizes.items()})
 
     async def monitor(self):
@@ -121,6 +132,8 @@ class Pool:
             elif kind == "error":
                 print(payload[0])
                 self.failure = f"{key} failed. Check the terminal and restart."
+            elif kind == "record":
+                self.memory.spawn(self.memory.record(key, payload[0]))
             elif self.call:
                 try:
                     self.call.receive(kind, key, *payload)
@@ -142,6 +155,8 @@ def acknowledgment(name):
 class Call:
     def __init__(self, pool):
         self.pool = pool
+        self.notes = self.memory_id = self.audio = self.command = None
+        self.subjects = []
         self.messages = asyncio.Queue()
         self.history = []
         self.rasp = 0
@@ -160,7 +175,14 @@ class Call:
     def send(self, kind, **fields):
         self.messages.put_nowait(dict(type=kind, id=self.key, **fields))
 
+    def finish_memory(self):
+        if self.notes is not None:
+            self.pool.memory.submit(self)
+
     def cancel(self):
+        self.finish_memory()
+        self.audio = self.command = None
+        self.heard = ""
         self.listening_turn = False
         self.voiced_ticks = 0
         self.last_voiced = False
@@ -191,7 +213,14 @@ class Call:
         frames = list(self.frames)
         offset = self.count - len(frames)
         pcm = np.concatenate(frames[max(0, self.start - offset):self.processed - offset])
-        self.pool.queues["thinker"].put((self.key, (pcm, self.history.copy())))
+        self.audio = pcm
+        self.generate()
+
+    def generate(self, searched=False):
+        request = (self.audio, self.history.copy())
+        if self.notes is not None:
+            request += (dict(memory=self.notes, searched=searched),)
+        self.pool.queues["thinker"].put((self.key, request))
 
     def turn(self, event):
         kind = event["type"]
@@ -211,6 +240,8 @@ class Call:
                 self.draft()
             self.committed = True
             self.ended = time.monotonic()
+            if self.command:
+                self.pool.memory.spawn(self.pool.memory.command(self, self.key))
             self.send("thinking")
             for phrase, samples in self.buffer:
                 self.play(phrase, samples)
@@ -257,7 +288,11 @@ class Call:
             return
         if key != self.key:
             return
-        if kind == "phrase":
+        if kind == "lookup" and self.notes is not None:
+            self.command = payload
+            if self.committed:
+                self.pool.memory.spawn(self.pool.memory.command(self, self.key))
+        elif kind == "phrase":
             self.pending += 1
             self.pool.queues["voice"].put((key, (payload[0], self.rasp)))
         elif kind == "audio":
@@ -297,6 +332,8 @@ class Call:
         elif message.get("id") == self.key:
             if kind == "playing":
                 self.playing = message["value"] is True
+                if not self.playing and self.finished and not self.pending:
+                    self.finish_memory()
                 if self.playing and self.committed and self.first_play:
                     self.first_play = False
                     self.send("latency", ms=round((time.monotonic() - self.ended) * 1000))
@@ -307,7 +344,9 @@ class Call:
                 answer = " ".join(self.sent[i] for i in range(index + 1))
                 if self.history and self.history[-1][0] == self.key:
                     self.history.pop()
-                self.history.append((self.key, answer))
+                self.heard = answer
+                if not self.command or self.command[0] != "FORGET":
+                    self.history.append((self.key, answer))
                 self.history = self.history[-5:]
 
 
@@ -317,6 +356,8 @@ def serve(pool, no_browser=False):
     from contextlib import asynccontextmanager
     import uvicorn
     import webbrowser
+    import signal
+    from memory_service import routes
 
     @asynccontextmanager
     async def lifespan(app):
@@ -327,11 +368,18 @@ def serve(pool, no_browser=False):
         try:
             yield
         finally:
+            # Flush confirmed turns on a graceful stop, without indefinitely
+            # blocking shutdown when the worker has failed.
+            deadline = time.monotonic() + 10
+            while pool.memory.pending and not pool.failure and time.monotonic() < deadline:
+                await asyncio.sleep(.05)
             task.cancel()
             monitor.cancel()
             pool.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    routes(app, pool)
 
     @app.get("/")
     def home():
@@ -350,6 +398,11 @@ def serve(pool, no_browser=False):
         if ws.headers.get("origin") not in ("http://127.0.0.1:8765", "http://localhost:8765"):
             await ws.close()
             return
+        mode = ws.query_params.get("memory", "private")
+        if (mode not in ("on", "private", "test") or
+                (mode == "test" and not pool.testing)):
+            await ws.close()
+            return
         await ws.accept()
         if pool.call or len(pool.ready) != 3 or pool.failure:
             await ws.close(1013)
@@ -361,6 +414,8 @@ def serve(pool, no_browser=False):
                 await ws.send_json(await call.messages.get())
         task = asyncio.create_task(sender())
         try:
+            if mode != "private":
+                await pool.memory.open(call)
             while True:
                 msg = await ws.receive()
                 if msg["type"] == "websocket.disconnect":
@@ -380,18 +435,24 @@ def serve(pool, no_browser=False):
             for role in ("atd", "thinker", "voice"):
                 pool.queues[role].put((0, None))
 
-    uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False)
+    # Uvicorn replays SIGTERM after shutdown. Unwind the caller's finally
+    # blocks so SQLite, multiprocessing and disposable directories close.
+    def terminate(signum, frame):
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
-if __name__ == "__main__":
-    mp.set_start_method("spawn")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--atd-backend", choices=("torch", "mlx-bf16", "mlx-8bit", "mlx-4bit"),
-                        default=DEFAULT_ATD, help="Turn detector backend (default %(default)s)")
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--no-browser", action="store_true")
-    args = parser.parse_args()
+def run(args, test_directory=None):
+    from memory_store import HOME
+    from memory_service import Service
     pool = Pool(args.atd_backend)
+    pool.testing = test_directory is not None
+    pool.memory = Service(pool, test_directory if pool.testing else HOME)
     try:
         pool.start()
         if args.check:
@@ -401,3 +462,20 @@ if __name__ == "__main__":
             serve(pool, args.no_browser)
     finally:
         pool.close()
+        pool.memory.db.close()
+
+
+if __name__ == "__main__":
+    mp.set_start_method("spawn")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--atd-backend", choices=("torch", "mlx-bf16", "mlx-8bit", "mlx-4bit"),
+                        default=DEFAULT_ATD, help="Turn detector backend (default %(default)s)")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--test-memory", action="store_true", help="Use temporary memory for offline tests")
+    args = parser.parse_args()
+    if args.test_memory or args.check:
+        with tempfile.TemporaryDirectory(prefix="cadence-test-") as directory:
+            run(args, Path(directory))
+    else:
+        run(args)

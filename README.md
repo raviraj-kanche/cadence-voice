@@ -57,6 +57,26 @@ say -v '?' | grep Samantha
 
 [setup.sh](setup.sh) fetches pinned source revisions, patches the MLX speech generator for streaming and cancellation, creates two Python 3.12 environments, downloads the checkpoints, and runs an offline replay. The first setup requires internet access. Use [start.sh](start.sh) for subsequent launches.
 
+## Local memory
+
+Normal browser calls automatically save useful personal facts and short call summaries for one person on this Mac. If you already installed Phase 3.5, get the new [MiniLM 4-bit checkpoint](https://huggingface.co/mlx-community/all-MiniLM-L6-v2-4bit) once, then restart the server.
+
+```bash
+hf download mlx-community/all-MiniLM-L6-v2-4bit --revision 128ca2da88d925829a17fb5ddfdc86b42eb58fb2 --exclude '*.py' --local-dir models/memory
+./start.sh
+```
+
+- **Try it.** Say “Remember that I prefer black coffee.” End the call, wait for “Updating memory…” to disappear and check **Memory**. Start another call and ask “How do I like my coffee?”
+- **Manage details.** Search by text or filter by type. End the call to edit, delete a record or delete everything. “Forget my coffee preference” can remove one matching fact by voice. Use the panel for ambiguous requests. Review saved details after corrections. A spoken acknowledgment alone does not guarantee a write.
+- **Private call.** Select before starting. Cadence skips reading and writing saved notes, hides the panel and clears displayed replies at hangup. The last five exchanges still provide context inside the call. Earlier normal calls can finish saving independently.
+- **Clear conversation** resets the live conversation only. Saved memories persist until edited or deleted. Deleting a fact removes its stored vector and invalidates outstanding extraction jobs. Review any separate summaries or manually entered notes that mention the same detail.
+
+The existing Thinker analyzes confirmed caller turns in the background, using only acknowledged assistant phrases for the gist. Short summaries combine recent topics from the same call. Turns containing durable facts receive a generic summary to avoid copying values. A small MLX text encoder ranks saved notes by similarity. At most five notes are inserted into a reply. Direct recall questions can trigger an additional search before speaking. Extraction yields to turn detection, speech synthesis and live requests. Busy sessions, abrupt shutdowns and imperfect recognition can cause missed or incorrect notes.
+
+SQLite stores text, timestamps, topic labels and embeddings in `~/Library/Application Support/Cadence/memory.sqlite3`. The directory and database have owner-only permissions. The database is not separately encrypted. Anyone using this Mac account can access the app. Cadence does not intentionally persist recordings, audio features or full transcripts. The model and pattern filters try to exclude secrets and sensitive topics but cannot guarantee detection. Use **Private call** for sensitive conversations.
+
+The browser requests `/call?memory=on` or `/call?memory=private`. Clients omitting the setting default to private. The same-origin Memory panel uses `POST /memory`. The `/status` endpoint reports queue counts and warnings without saved content. If memory cannot load, calls continue without personalization.
+
 ## Turn detector backends
 
 The default is **MLX 4-bit**. Choose one command below to select a detector at startup. Stop the previous server first. The model indicators and `/status` show the active backend.
@@ -108,18 +128,24 @@ The server allows one listening sound per open turn with about 30 seconds betwee
 
 ## Performance on Apple Silicon
 
-On a 128 GB M4 Max, MLX 4-bit ATD reduced the three workers’ idle footprint from 33.8 GiB to **27.5 GiB**. In the short replay the median detector time fell from 109 ms to **41 ms**, and the server canceled playback after **355 ms**. The reply synthesized at 2.01× playback speed. A 15-minute replay processed all 2,812 frames with 58 replies, 11 interruptions, 30.7 GiB peak memory and a median synthesis speed of 2.18×. See [benchmark notes](BENCHMARK.md) for comparisons and test limits.
+Phase 4 measured **27.6 GiB idle** across the three Fish workers. The 15-minute memory replay completed 58 background jobs with no failures, 41 ms median detection, 2.20× median synthesis and 31.0 GiB peak worker memory. The Python server and MiniLM are outside the worker totals.
+
+In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three workers’ idle footprint from 33.8 GiB to **27.5 GiB**. In the short replay the median detector time fell from 109 ms to **41 ms**, and the server canceled playback after **355 ms**. The reply synthesized at 2.01× playback speed. A 15-minute replay processed all 2,812 frames with 58 replies, 11 interruptions, 30.7 GiB peak memory and a median synthesis speed of 2.18×. See [benchmark notes](BENCHMARK.md) for comparisons and test limits.
 
 ## Verification
 
 | Check | How to run | Output |
 | --- | --- | --- |
 | Microphone test | Run `node test_mic.cjs` with Node.js installed. | Checks the 80 ms trigger, release, noise bursts, and microphone frame sizes. |
-| Conversation tests | Run `.venv/bin/python -m unittest test_conversation` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
+| Conversation tests | Run `.venv/bin/python -m unittest test_conversation test_memory` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
 | Decoder comparison | Run `.venv/bin/python check_decoder.py` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |
 | Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmark.json) with detector and simulated interruption results. |
-| 15-minute replay | Start the server, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |
+| Memory restart test | Stop the server and run `.venv/bin/python check_memory.py --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |
+| Older preference | With the server stopped, run `.venv/bin/python check_memory.py --search`. | Verifies that a spoken question can retrieve a fact outside the five-note preload. |
+| 15-minute replay | Start `./start.sh --test-memory --no-browser`, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |
 | Built-in audio | Start a real call in Chrome. Listen without speaking, say “mm-hmm” during a reply, then interrupt with a new question. | Check for self-triggering, unwanted stops, and how quickly the speakers actually go quiet. |
+
+The short replay and memory restart test use disposable memory. The 15-minute script refuses to connect to a personal server. Stop the test server and run `./start.sh` to return to personal memory.
 
 All four backends matched the 26 official reference decisions. In a separate test, directly feeding the recorded “mm-hmm” clip as microphone input triggered an early cancellation on every backend before Fish recognized the acknowledgment. Real-room echo suppression and audible interruption timing require a live test.
 

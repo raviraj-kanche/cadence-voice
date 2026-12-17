@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fish · Local voice</title>
+<title>Cadence · Local voice</title>
 <link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box}
@@ -30,6 +30,22 @@ footer{border-block:1px solid #2d363e;padding:20px 0}
 aside{margin:30px 0 12px}aside button{background:none;padding:7px 16px;font-size:14px}
 #history{max-height:300px;overflow:auto;color:#cedbd7;line-height:1.6}
 #history p{padding-left:18px;border-left:2px solid #65bda6}
+#privateCall{accent-color:#94efce}
+#memoryMode{display:block;margin-top:8px;line-height:1.5}
+#memoryWarning,#memoryError{color:#ffc298}
+#memoryPanel{margin-top:25px;border:1px solid #344147;border-radius:16px;padding:17px 20px}
+summary{cursor:pointer;font-weight:600}
+summary small{float:right;font-weight:400}
+#memoryPanel p{color:#bcc9cb;line-height:1.5;font-size:14px}
+#memoryPanel button,#memoryPanel input,#memoryPanel select{padding:9px 13px;font-size:14px}
+#memoryPanel input,#memoryPanel select{background:#121a20;border:1px solid #394449;color:inherit;border-radius:10px;min-width:0}
+#searchNotes{flex:1}
+#memoryPanel .danger{color:#ffb4ac}
+#notesList{max-height:385px;overflow:auto}
+#notesList article{border-top:1px solid #2d363e;margin-top:15px;padding:15px 0 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#notesList article div{flex:1 1 260px;overflow-wrap:anywhere}
+#notesList article p{margin:5px 0;color:#ecf2ef;font-size:16px}
+@media(max-width:480px){main{padding:20px 12px}section{padding:28px 0 20px}#searchNotes{flex-basis:100%}}
 </style>
 <main>
 <header><strong>Fish Realtime1-Mini</strong><span id="models">Connecting to local models…</span></header>
@@ -40,10 +56,25 @@ aside{margin:30px 0 12px}aside button{background:none;padding:7px 16px;font-size
 <nav><button id="mute" disabled>Mute</button><button id="call" disabled>Start call</button><button id="stop" disabled>Stop reply</button></nav>
 <label>Voice rasp <input id="rasp" type="range" min="0" max="100" value="0" title="Applies to the next phrase"><output id="amount" for="rasp">0%</output></label>
 <label><input type="checkbox" id="ack" checked>Brief listening sounds during longer turns</label>
+<label><input type="checkbox" id="privateCall">Private call</label>
+<small id="memoryMode">Memory on · Facts and short summaries stay on this Mac.</small>
 <small id="inputInfo"></small>
 <div id="notice" role="alert"></div>
 </section>
 <footer><span id="memory">Workers —</span><span id="tick">Detector —</span><span id="latency">Reply —</span><span id="speed">Voice —</span></footer>
+<p id="memoryWarning" role="status"></p>
+<details id="memoryPanel">
+<summary>Memory <small>On this Mac</small></summary>
+<p>Review saved details and call summaries. Clearing the conversation leaves these in place. End the call before editing.</p>
+<nav>
+<input type="search" id="searchNotes" placeholder="Search memory" aria-label="Search memory" autocomplete="off">
+<select id="noteFilter" aria-label="Memory type"><option value="">All memories</option><option value="fact">Facts &amp; preferences</option><option value="summary">Call summaries</option></select>
+<button id="refreshNotes">Refresh</button>
+<button class="danger" id="eraseNotes">Delete all</button>
+</nav>
+<p id="memoryError" role="alert"></p>
+<div id="notesList"></div>
+</details>
 <aside><strong>Spoken replies</strong><button id="clear">Clear conversation</button></aside>
 <div id="history" aria-live="polite"></div>
 </main>
@@ -56,6 +87,84 @@ let audio, capture, stream, socket, mic, meter, output, active = false, ready = 
 let turn, finished, line, speaking, nextTime, sources = new Set()
 let micSequence = 0
 let replyGain, ackSource, duckTimer, callerActive = false
+let notes = [], requestNumber = 0
+function showNotes() {
+  const list = $('notesList')
+  list.replaceChildren()
+  const filter = $('noteFilter').value
+  const query = $('searchNotes').value.toLowerCase().trim()
+  $('eraseNotes').disabled = !!audio || !notes.length
+  for (const note of notes) {
+    if ((filter && note.kind !== filter) || !note.text.toLowerCase().includes(query)) continue
+    const row = document.createElement('article')
+    const content = document.createElement('div')
+    const stamp = document.createElement('small')
+    stamp.textContent = (note.kind === 'fact' ? 'Fact' : 'Call summary') +
+      ' · ' + (note.created === note.updated ? 'Saved ' : 'Updated ') + new Date(note.updated).toLocaleString()
+    stamp.title = 'Created ' + new Date(note.created).toLocaleString()
+    const text = document.createElement('p')
+    text.textContent = note.text
+    content.append(stamp,text)
+    row.append(content)
+    for (const action of ['Edit','Delete']) {
+      const button = document.createElement('button')
+      button.textContent = action
+      button.disabled = !!audio
+      if(action === 'Delete') button.className = 'danger'
+      button.onclick = () => {
+        if(action === 'Edit') {
+          const value = prompt('Edit saved memory', note.text)
+          if(value?.trim()) manage('edit',note.id,value)
+        } else if(confirm('Permanently delete this saved memory?')) manage('delete',note.id)
+      }
+      row.append(button)
+    }
+    list.append(row)
+  }
+  if(!list.children.length) list.textContent = notes.length ? 'No matches.' : 'No memories saved yet.'
+}
+async function manage(action='list',id,text) {
+  if ($('privateCall').checked || !$('memoryPanel').open) return
+  const number = ++requestNumber
+  $('memoryError').textContent = ''
+  try {
+    const response = await fetch('/memory',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action,id,text}),cache:'no-store'})
+    const data = await response.json()
+    if(number !== requestNumber) return
+    if(!response.ok) throw Error(data.detail || 'Memory unavailable')
+    notes = data
+    showNotes()
+  } catch(err) {
+    if(number === requestNumber) $('memoryError').textContent = err.message
+  }
+}
+function clearNotesView() {
+  ++requestNumber
+  notes = []
+  $('notesList').replaceChildren()
+  $('searchNotes').value = ''
+  $('memoryError').textContent = ''
+}
+$('memoryPanel').ontoggle = () => $('memoryPanel').open ? manage() : clearNotesView()
+$('refreshNotes').onclick = () => manage()
+$('noteFilter').onchange = $('searchNotes').oninput = showNotes
+$('eraseNotes').onclick = () => {
+  if(confirm('Permanently delete all saved facts and call summaries on this Mac?')) manage('erase',null,'DELETE ALL')
+}
+function privacy() {
+  const enabled = $('privateCall').checked
+  $('memoryMode').textContent = enabled ? 'Private · No saved memories read or written.' :
+    'Memory on · Facts and short summaries stay on this Mac.'
+  $('memoryPanel').hidden = enabled
+  if(enabled) {
+    $('memoryPanel').open = false
+    clearNotesView()
+    $('history').replaceChildren()
+  }
+}
+$('privateCall').onchange = privacy
+privacy()
 function duck(on) {
   clearTimeout(duckTimer)
   if (!replyGain) return
@@ -96,6 +205,8 @@ function flush() {
   if (active) state('Listening')
 }
 function end(reason='') {
+  $('privateCall').disabled = false
+  if($('privateCall').checked) $('history').replaceChildren()
   active = false
   flush()
   if (socket) {
@@ -110,6 +221,7 @@ function end(reason='') {
   capture = audio = stream = socket = meter = mic = output = null
   replyGain = null
   callerActive = false
+  if($('memoryPanel').open) manage()
   $('call').className = ''
   $('call').textContent = 'Start call'
   $('call').disabled = !ready
@@ -197,6 +309,8 @@ $('rasp').oninput = () => {
 }
 updateRasp()
 async function start() {
+  $('privateCall').disabled = true
+  $('memoryPanel').open = false
   $('call').disabled = true
   $('notice').textContent = ''
   state('Connecting')
@@ -219,7 +333,7 @@ async function start() {
     output.connect(audio.destination)
     mic = new AudioWorkletNode(capture,'fish-mic')
     capture.createMediaStreamSource(stream).connect(meter).connect(mic).connect(capture.destination)
-    socket = new WebSocket('ws://'+location.host+'/call')
+    socket = new WebSocket('ws://'+location.host+'/call?memory='+($('privateCall').checked?'private':'on'))
     socket.onmessage = receive
     socket.onclose = e => end(e.reason || 'Call closed. Check the server or other open tabs.')
     socket.onopen = () => {
@@ -259,6 +373,11 @@ async function poll() {
   try {
     const info = await (await fetch('/status')).json()
     if(info.error) throw Error(info.error)
+    $('memoryWarning').textContent = [info.test_memory ? 'Test session · Temporary memory only' : '',
+      $('privateCall').checked ? '' : info.memory_warning,
+      !$('privateCall').checked && info.jobs_pending ? 'Updating memory…' : ''].filter(Boolean).join(' · ')
+    if ($('memoryPanel').open && info.jobs_processed !== window.lastProcessed) manage()
+    window.lastProcessed = info.jobs_processed
     $('memory').textContent = 'Models '+info.memory+' GiB · peak '+info.peak
     $('memory').title = Object.entries(info.workers).map(([name,value]) => name+' '+value+' GiB').join(' · ')
     $('models').textContent = ['atd','thinker','voice'].map((r,i)=>

@@ -12,6 +12,10 @@ from benchmark import question
 
 
 async def replay(seconds=900):
+    with urllib.request.urlopen("http://127.0.0.1:8765/status") as status:
+        initial = json.load(status)
+        if not initial.get("test_memory"):
+            raise RuntimeError("Start with ./start.sh --test-memory to isolate synthetic calls")
     clips = [question(text) for text in (
         "Tell me one interesting fact about the ocean.",
         "What is the name of the largest ocean?",
@@ -19,7 +23,7 @@ async def replay(seconds=900):
         "Stop. What is the capital of France?",
         "What country did I just mention?",
     )]
-    async with connect("ws://127.0.0.1:8765/call", origin="http://127.0.0.1:8765") as ws:
+    async with connect("ws://127.0.0.1:8765/call?memory=test", origin="http://127.0.0.1:8765") as ws:
         started = time.monotonic()
         frame = 0
         played = []
@@ -90,10 +94,19 @@ async def replay(seconds=900):
                 if event["type"] == "tick":
                     detector.append(event["ms"])
                     pending.append(event["backlog"])
-        with urllib.request.urlopen("http://127.0.0.1:8765/status") as status:
-            info = json.load(status)
+        await ws.close()
+        # The last confirmed turn may be submitted by the disconnect handler.
+        async with asyncio.timeout(30):
+            while True:
+                await asyncio.sleep(.25)
+                with urllib.request.urlopen("http://127.0.0.1:8765/status", timeout=3) as status:
+                    info = json.load(status)
+                if not info["jobs_pending"]:
+                    break
         memory.append(info["peak"])
-        report = dict(atd_backend=info["atd_backend"], duration_s=seconds,
+        report = dict(jobs_processed=info["jobs_processed"] - initial["jobs_processed"],
+                      memory_failures=info["memory_failures"] - initial["memory_failures"],
+                      atd_backend=info["atd_backend"], duration_s=seconds,
                       frames_sent=frame, ticks=len(detector),
                       replies=len(replies), interrupted=interrupted,
                       median_turn_to_play_ms=statistics.median(latency),
@@ -103,6 +116,8 @@ async def replay(seconds=900):
                       median_synthesis_speed=statistics.median(speeds),
                       peak_worker_footprint_gib=max(memory))
         print(report)
+        if report["memory_failures"] or not report["jobs_processed"]:
+            raise RuntimeError("Memory processing failed during the replay")
         Path("soak.json").write_text(json.dumps(report,indent=2)+"\n")
 
 
