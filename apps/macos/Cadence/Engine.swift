@@ -23,12 +23,21 @@ struct Note: Codable, Identifiable, Sendable {
     }
 }
 
+struct Suggestion: Codable, Identifiable, Sendable {
+    let first, second: Int
+    let firstUpdated, secondUpdated: String
+    let score: Double
+    var id: String { "\(first)-\(second)" }
+}
+
 struct Packet: Decodable, Sendable {
     let type: String
     let id: Int
     let pcm, text, message: String?
     let index, ms, backlog: Int?
     let value: Double?
+    let interruptions, discarded, turns: Int?
+    let summarized: Bool?
 }
 
 struct LocalAPI: Sendable {

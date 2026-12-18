@@ -183,10 +183,26 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as err:
             await post("list")
         self.assertEqual(err.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as err:
+            await post("review")
+        self.assertEqual(err.exception.status_code, 409)
+        self.assertIsNone(self.service.db.store)
         self.pool.call = None
         from unittest.mock import patch
         with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
             await self.service.db.run("record", "A", output({"coffee":"Black coffee"}))
+        await self.service.db.run("record", "B", output({"drink":"Drinks coffee daily"}))
+        pair, = await post("review")
+        self.pool.call = SimpleNamespace(notes=[])
+        with self.assertRaises(HTTPException) as err:
+            await post("merge", pair=pair, text="Prefers black coffee")
+        self.assertEqual(err.exception.status_code, 409)
+        self.pool.call = None
+        await post("merge", pair=pair, text="Prefers black coffee")
+        self.assertFalse(await post("review"))
+        with self.assertRaises(HTTPException) as err:
+            await post("merge", pair=pair, text="Stale")
+        self.assertEqual(err.exception.status_code, 400)
         data = await post("list")
         fact = next(row for row in data if row["kind"] == "fact")
         self.assertNotIn("vector", fact)
@@ -194,7 +210,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         self.assertIn("oat milk", str(changed))
         self.assertNotIn("oat milk", str(await post("delete", id=fact["id"])))
         self.assertFalse(await post("erase", text="DELETE ALL"))
-        self.assertEqual(self.service.db.epoch, 3)
+        self.assertEqual(self.service.db.epoch, 4)
 
     async def test_lookup_only_on_confirmation(self):
         from unittest.mock import patch

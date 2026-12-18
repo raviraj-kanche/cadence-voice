@@ -7,6 +7,10 @@ final class Preferences {
     private let defaults = UserDefaults.standard
     private func save(_ key: String, _ value: Any) { defaults.set(value, forKey: key) }
     var voice = UserDefaults.standard.string(forKey: "voice") ?? "warm" { didSet { save("voice", voice) } }
+    var expression = UserDefaults.standard.string(forKey: "expression") ?? "Expressive" { didSet { save("expression", expression) } }
+    var pause = UserDefaults.standard.string(forKey: "pause") ?? "Natural" { didSet { save("pause", pause) } }
+    var extended = !UserDefaults.standard.bool(forKey: "shortContext") { didSet { save("shortContext", !extended) } }
+    var suggestions = !UserDefaults.standard.bool(forKey: "hideSuggestions") { didSet { save("hideSuggestions", !suggestions) } }
     var tone = UserDefaults.standard.string(forKey: "tone") ?? "Natural" { didSet { save("tone", tone) } }
     var length = UserDefaults.standard.string(forKey: "length") ?? "Standard" { didSet { save("length", length) } }
     var instructions = UserDefaults.standard.string(forKey: "instructions") ?? "" { didSet { save("instructions", instructions) } }

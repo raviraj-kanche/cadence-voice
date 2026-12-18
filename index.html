@@ -86,7 +86,7 @@ const wave = new Uint8Array(256)
 let audio, capture, stream, socket, mic, meter, output, active = false, ready = false
 let turn, finished, line, speaking, nextTime, sources = new Set()
 let micSequence = 0
-let replyGain, ackSource, duckTimer, callerActive = false
+let ackSource
 let notes = [], requestNumber = 0
 function showNotes() {
   const list = $('notesList')
@@ -165,14 +165,6 @@ function privacy() {
 }
 $('privateCall').onchange = privacy
 privacy()
-function duck(on) {
-  clearTimeout(duckTimer)
-  if (!replyGain) return
-  const gain = replyGain.gain
-  gain.cancelScheduledValues(audio.currentTime)
-  gain.setTargetAtTime(on ? .23 : 1, audio.currentTime, on ? .012 : .04)
-  if (on) duckTimer = setTimeout(() => duck(false), 650)
-}
 function stopAck() {
   if (ackSource) ackSource.stop()
   ackSource = null
@@ -193,7 +185,6 @@ function send(type, data={}) {
 }
 function flush() {
   stopAck()
-  duck(false)
   for (const src of sources) {
     src.onended = null
     src.stop()
@@ -219,8 +210,6 @@ function end(reason='') {
   audio?.close()
   capture?.close()
   capture = audio = stream = socket = meter = mic = output = null
-  replyGain = null
-  callerActive = false
   if($('memoryPanel').open) manage()
   $('call').className = ''
   $('call').textContent = 'Start call'
@@ -258,7 +247,7 @@ function acknowledge(msg) {
 function play(msg) {
   stopAck()
   const src = source(msg)
-  src.connect(replyGain)
+  src.connect(output)
   sources.add(src)
   src.onended = () => {
     sources.delete(src)
@@ -285,6 +274,7 @@ function receive({data}) {
   if (msg.type === 'flush') {
     turn = msg.id
     flush()
+    if (msg.interruptions) send('flushed')
   }
   if (msg.id !== turn) return
   switch(msg.type) {
@@ -328,8 +318,6 @@ async function start() {
     track.onended = () => end('Microphone disconnected')
     meter = capture.createAnalyser()
     output = audio.createAnalyser()
-    replyGain = audio.createGain()
-    replyGain.connect(output)
     output.connect(audio.destination)
     mic = new AudioWorkletNode(capture,'fish-mic')
     capture.createMediaStreamSource(stream).connect(meter).connect(mic).connect(capture.destination)
@@ -343,8 +331,7 @@ async function start() {
       mic.port.onmessage = ({data}) => {
         if(socket?.readyState !== 1 || data.sequence !== micSequence) return
         if ('voice' in data) {
-          callerActive = data.voice
-          if (speaking) duck(callerActive)
+          if (data.voice) stopAck()
           return
         }
         socket.send(data.pcm)
@@ -367,7 +354,7 @@ $('mute').onclick = () => {
 $('stop').onclick = () => { send('stop'); flush(); turn = null }
 $('clear').onclick = () => {
   $('history').replaceChildren()
-  if (active) { send('clear'); flush(); turn = null; callerActive = false; mic.port.postMessage(++micSequence) }
+  if (active) { send('clear'); flush(); turn = null; mic.port.postMessage(++micSequence) }
 }
 async function poll() {
   try {

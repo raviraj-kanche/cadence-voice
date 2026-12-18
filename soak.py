@@ -11,7 +11,7 @@ from websockets.asyncio.client import connect
 from benchmark import question
 
 
-async def replay(seconds=900):
+async def replay(seconds=1800):
     with urllib.request.urlopen("http://127.0.0.1:8765/status") as status:
         initial = json.load(status)
         if not initial.get("test_memory"):
@@ -26,16 +26,30 @@ async def replay(seconds=900):
     async with connect("ws://127.0.0.1:8765/call?memory=test", origin="http://127.0.0.1:8765") as ws:
         started = time.monotonic()
         frame = 0
+        previous = started
+        scheduling_gaps = []
         played = []
         playing = False
+        flush_times, contexts, summaries = [], [], 0
         replies, speeds, detector, pending, latency, memory = [], [], [], [], [], []
         interrupted = 0
         until = started
         next_clip = 1
         clip = 0
         audio = bytearray()
-        while time.monotonic() - started < seconds:
+        while True:
             now = time.monotonic()
+            # Pause the synthetic clock across host suspension. Replaying missed
+            # microphone frames in a burst would manufacture a detector backlog.
+            gap = now - previous
+            previous = now
+            if gap > 1:
+                scheduling_gaps.append(round(gap, 3))
+                started += gap
+                until += gap
+                played = [(t + gap, *rest) for t, *rest in played]
+            if now - started >= seconds:
+                break
             if now-started >= next_clip:
                 audio.extend(clips[clip])
                 next_clip += 6 if clip == 2 else 18
@@ -64,10 +78,16 @@ async def replay(seconds=900):
             if kind == "error":
                 raise RuntimeError(event["message"])
             if kind == "flush":
+                await ws.send(json.dumps(dict(type="flushed", id=event["id"])))
                 interrupted += int(playing)
                 played.clear()
                 playing = False
                 until = now
+            elif kind == "flush_latency":
+                flush_times.append(event["ms"])
+            elif kind == "context":
+                contexts.append(event["turns"])
+                summaries += int(event["summarized"])
             elif kind == "tick":
                 detector.append(event["ms"])
                 pending.append(event["backlog"])
@@ -104,7 +124,8 @@ async def replay(seconds=900):
                 if not info["jobs_pending"]:
                     break
         memory.append(info["peak"])
-        report = dict(jobs_processed=info["jobs_processed"] - initial["jobs_processed"],
+        report = dict(scheduling_gaps_s=scheduling_gaps, max_context_turns=max(contexts, default=0), replies_with_summary=summaries,
+                      confirmation_to_flush_ms=flush_times, jobs_processed=info["jobs_processed"] - initial["jobs_processed"],
                       memory_failures=info["memory_failures"] - initial["memory_failures"],
                       atd_backend=info["atd_backend"], duration_s=seconds,
                       frames_sent=frame, ticks=len(detector),

@@ -13,6 +13,10 @@ struct PreviewCheck {
         model.notes = ["Morning check-in","Weekend plans","Coffee preferences"].enumerated().map { i, value in
             Note(id:i,kind:"summary",text:value,created:"2026-12-15",updated:"2026-12-15")
         }
+        let first = Note(id: 10, kind: "fact", text: "Prefers black coffee at breakfast.", created: "2026-12-17", updated: "2026-12-17")
+        let second = Note(id: 11, kind: "fact", text: "Enjoys coffee without milk in the morning.", created: "2026-12-16", updated: "2026-12-16")
+        model.notes.insert(contentsOf: [first, second], at: 0)
+        model.suggestions = [Suggestion(first: 10, second: 11, firstUpdated: first.updated, secondUpdated: second.updated, score: 0.93)]
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1100,height:760),
             styleMask:[.titled,.closable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         let host = NSHostingView(rootView:Root(session:model))

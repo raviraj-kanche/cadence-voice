@@ -149,14 +149,22 @@ def routes(app, pool):
         try:
             body = await request.json()
             action = body["action"]
+            if action == "review":
+                pairs = await service.db.run("suggestions")
+                service.recovered(action)
+                return JSONResponse(pairs, headers={"Cache-Control": "no-store"})
             if action != "list":
-                if action not in ("edit", "delete", "erase"):
+                if action not in ("edit", "delete", "erase", "keep", "dismiss", "merge"):
                     raise ValueError
                 if pool.call:
                     raise HTTPException(409, "End the call before changing saved memories")
                 async with service.db.lock:
-                    await service.db.run("change", action, body.get("id"), body.get("text", ""))
-                    service.invalidate()
+                    if action in ("merge", "keep", "dismiss"):
+                        await service.db.run("review", action, body.get("pair"), body.get("text", ""))
+                    else:
+                        await service.db.run("change", action, body.get("id"), body.get("text", ""))
+                    if action not in ("keep", "dismiss"):
+                        service.invalidate()
                 service.recovered(action)
             action = "list"
             items = await service.db.run("items")

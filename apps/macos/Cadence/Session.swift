@@ -36,6 +36,13 @@ final class Session {
     var warning = ""
     var history = [String]()
     var notes = [Note]()
+    var suggestions = [Suggestion]()
+    var reviewing: Suggestion?
+    var interruptions = 0
+    var discarded = 0
+    var contextTurns = 0
+    var summarized = false
+    var flushLatency: Int?
     var search = ""
     var editing: Note?
     var pendingDelete: Note?
@@ -48,6 +55,10 @@ final class Session {
         didSet {
             memoryRequest += 1
             notes.removeAll()
+            suggestions.removeAll()
+            reviewing = nil
+            pendingDelete = nil
+            erase = false
             search = ""
             editing = nil
             history.removeAll()
@@ -97,25 +108,40 @@ final class Session {
                 if engine.snapshot == nil {
                     lastJobs = -1
                     notes = []
+                    suggestions = []
                 }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
     }
 
-    func memory(_ action: String = "list", id: Int? = nil, text: String = "") async {
+    func memory(_ action: String = "list", id: Int? = nil, text: String = "", pair: Suggestion? = nil) async {
         guard !privateCall, engine.ready else { return }
         memoryRequest += 1
         let request = memoryRequest
         do {
             var payload: [String: Any] = ["action": action, "text": text]
             if let id { payload["id"] = id }
+            if let pair {
+                payload["pair"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(pair))
+            }
             let body = try JSONSerialization.data(withJSONObject: payload)
             let data = try await engine.api.post("/memory", body: body)
             guard !privateCall, memoryRequest == request else { return }
             notes = try JSONDecoder().decode([Note].self, from: data)
-            if action != "list" { history = [] }
-        } catch { if !privateCall { warning = error.localizedDescription } }
+            if ["edit","delete","erase","merge"].contains(action) { history = [] }
+            suggestions = []
+            guard prefs.suggestions, page == .memory, !occupied else { return }
+            let review = try await engine.api.post("/memory", body: Data(#"{"action":"review"}"#.utf8))
+            guard !privateCall, prefs.suggestions, memoryRequest == request else { return }
+            let pairs = try JSONDecoder().decode([Suggestion].self, from: review)
+            let revisions = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0.updated) })
+            suggestions = pairs.filter {
+                revisions[$0.first] == $0.firstUpdated && revisions[$0.second] == $0.secondUpdated
+            }
+        } catch {
+            if !privateCall && memoryRequest == request { warning = error.localizedDescription }
+        }
     }
 
     func start(test: Bool = false) {
@@ -126,7 +152,11 @@ final class Session {
         let ticket = serial
         testing = test
         active = !test
-        if !test { history = []; detector = 0; latency = 0; speed = 0 }
+        if !test {
+            history = []; detector = 0; latency = 0; speed = 0
+            interruptions = 0; discarded = 0; flushLatency = nil
+            contextTurns = 0; summarized = false
+        }
         Task {
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
             guard ticket == serial else { return }
@@ -168,7 +198,9 @@ final class Session {
                         }
                     } catch { if self?.serial == ticket { self?.end(error.localizedDescription) } }
                 }
-                send("configure", ["voice": prefs.voice, "length": prefs.length, "tone": prefs.tone, "instructions": prefs.instructions])
+                send("configure", ["voice": prefs.voice, "length": prefs.length, "tone": prefs.tone,
+                                   "instructions": prefs.instructions, "extended": prefs.extended,
+                                   "expression": prefs.expression, "pause": prefs.pause])
                 send("rasp", ["voice":prefs.voice, "value": Int((prefs.rasp * 100).rounded())])
                 send("ack", ["value":prefs.ack])
                 while serial == ticket {
@@ -204,7 +236,7 @@ final class Session {
     }
 
     func stopReply() { send("stop"); flush(); current = nil }
-    func clear() { history = []; if active { send("clear"); flush(); current = nil; audio?.capture?.reset() } }
+    func clear() { history = []; contextTurns = 0; summarized = false; if active { send("clear"); flush(); current = nil; audio?.capture?.reset() } }
     func mute() {
         muted.toggle()
         audio?.capture?.mute(muted)
@@ -227,6 +259,8 @@ final class Session {
         connected = false
         muted = false
         levels.input = 0
+        contextTurns = 0
+        summarized = false
         if privateCall { history = [] }
         warning = message
         Task { await engine.poll() }
@@ -241,13 +275,24 @@ final class Session {
     }
 
     func receive(_ msg: Packet) throws {
-        if msg.type == "flush" { flush(); current = msg.id; connected = true }
+        if msg.type == "flush" {
+            flush()
+            current = msg.id
+            connected = true
+            if let count = msg.interruptions, count > interruptions { send("flushed") }
+            interruptions = msg.interruptions ?? interruptions
+            discarded = msg.discarded ?? discarded
+        }
         guard current == msg.id else { return }
         switch msg.type {
         case "error": end(msg.message ?? "Engine error")
         case "thinking": audio?.stopAcknowledgment(); thinking = true
         case "tick": detector = msg.ms ?? 0; queued = msg.backlog ?? 0
         case "speed": speed = msg.value ?? 0
+        case "context":
+            contextTurns = msg.turns ?? 0
+            summarized = msg.summarized ?? false
+        case "flush_latency": flushLatency = msg.ms
         case "latency": latency = msg.ms ?? 0
         case "done": done = true; idle()
         case "audio", "ack":

@@ -59,6 +59,9 @@ struct MemoryView: View {
                     }.labelsHidden().pickerStyle(.segmented).frame(width:225)
                     Button { Task { await session.memory() } } label: { Image(systemName:"arrow.clockwise") }.help("Refresh memory")
                 }
+                if session.prefs.suggestions && !session.suggestions.isEmpty && !session.occupied {
+                    SuggestionStrip(session: session)
+                }
                 List(filtered) { note in
                     VStack(alignment:.leading,spacing:8) {
                         HStack {
@@ -81,7 +84,9 @@ struct MemoryView: View {
                         .disabled(session.occupied || session.notes.isEmpty)
                 }
             }.padding(22)
-                .task { await session.memory() }
+                .task(id: session.occupied) {
+                    if !session.occupied { await session.memory() }
+                }
                 .sheet(item:$session.editing) { item in
                     VStack(alignment:.leading) {
                         Text("Edit memory").font(.title2)
@@ -143,6 +148,13 @@ struct Models: View {
                 LabeledContent("Turn to playback",value:"\(session.latency) ms")
                 LabeledContent("Synthesis",value:String(format:"%.2f×",session.speed))
             }
+            Section("Conversation") {
+                LabeledContent("Confirmed interruptions", value: String(session.interruptions))
+                LabeledContent("Confirmation to stop", value: session.flushLatency.map { "\($0) ms" } ?? "—")
+                    .help("Includes the local round trip to acknowledge clearing playback.")
+                LabeledContent("Canceled drafts", value: String(session.discarded))
+                LabeledContent("Context used for reply", value: "\(session.contextTurns) prior turns" + (session.summarized ? " + brief" : ""))
+            }
             Section("Engine") {
                 Picker("Turn detector on next load",selection:$prefs.backend) {
                     ForEach(["mlx-4bit","mlx-8bit","mlx-bf16","torch"],id:\.self) { Text($0) }
@@ -198,6 +210,7 @@ struct PreferencesView: View {
                 Slider(value:$prefs.rasp,in:0...1,step:0.01) { Text("Rasp \(Int((prefs.rasp*100).rounded()))%") }
                 Toggle("Brief listening sounds",isOn:$prefs.ack)
             }.disabled(session.occupied)
+            ConversationSettings(prefs: prefs).disabled(session.occupied)
             Section("Personality") {
                 Picker("Tone",selection:$prefs.tone) {
                     ForEach(["Natural","Gentle","Playful","Direct"],id:\.self) { Text($0) }

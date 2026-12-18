@@ -76,21 +76,17 @@ class ConversationTests(unittest.TestCase):
         self.assertNotEqual(key, self.call.key)
         self.assertEqual(self.call.pending, 0)
 
-    def test_overlap(self):
-        d = Detector.__new__(Detector)
-        d.overlap = 0
-        d.short = {t:t for t in ("speak", "backchannel", "taken")}
-        d.turns = SimpleNamespace(step=lambda *args: [])
-        step = SimpleNamespace(chunk=1, probs=[.73], reset_due=None, state_machine_rule=None)
-        d.engine = SimpleNamespace(step=lambda *args, **kwargs: step)
-        for token, interrupt in [("speak", False), ("backchannel", False),
-                                 ("speak", False), ("speak", True)]:
-            step.raw_token = step.decoded_token = token
-            self.assertEqual(bool(d.step(None, True)[0]), interrupt)
-
-        d.overlap = 0
-        step.probs = [.93]
-        self.assertTrue(d.step(None, True)[0])
+    def test_overlap_waits_for_turn(self):
+        detector = Detector.__new__(Detector)
+        detector.short = {"speak": "speak"}
+        detector.turns = SimpleNamespace(step=lambda *args: [])
+        step = SimpleNamespace(chunk=1, probs=[.99], decoded_token="speak",
+                               reset_due=None, state_machine_rule=None)
+        detector.engine = SimpleNamespace(step=lambda *args, **kwargs: step,
+                                          state_machine=SimpleNamespace())
+        for preset, extra in [("Patient", 3), ("Quick", 0), ("Natural", 1)]:
+            self.assertFalse(detector.step(None, True, preset)[0])
+            self.assertEqual(detector.engine.state_machine.confirm_extra_chunks, extra)
 
     def test_native_story_survives_unconfirmed_overlap(self):
         c = self.call
@@ -119,9 +115,11 @@ class ConversationTests(unittest.TestCase):
         self.assertFalse(c.playing)
         self.assertNotEqual(c.key, key)
 
-    def test_browser_overlap_shortcut(self):
+    def test_browser_waits_for_confirmation(self):
         self.call.playing = True
         self.tick("<|background_user_speak|>", "interrupt")
+        self.assertTrue(self.call.playing)
+        self.tick("<|user_turn_taken|>", "turn_start")
         self.assertFalse(self.call.playing)
 
     def test_delivery(self):

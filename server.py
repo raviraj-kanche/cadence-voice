@@ -167,6 +167,9 @@ class Call:
         self.rasp = 0
         self.voice = "warm"
         self.profile = {}
+        self.pause = "Natural"
+        self.interruptions = self.discarded = self.context_turns = 0
+        self.summarized = False
         self.ack_enabled = False
         self.ack_count = 0
         self.next_ack = 0
@@ -202,7 +205,8 @@ class Call:
         self.voice_samples = 0
         self.finished = False
         self.first_play = True
-        self.send("flush")
+        self.flush_start = None
+        self.send("flush", interruptions=self.interruptions, discarded=self.discarded)
 
     def feed(self, data):
         expected = 5120 if self.count else 5360
@@ -213,7 +217,7 @@ class Call:
         pcm = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
         self.frames.append(pcm)
         self.count += 1
-        self.pool.queues["atd"].put((self.session, (pcm, self.playing)))
+        self.pool.queues["atd"].put((self.session, (pcm, self.playing, self.pause)))
 
     def draft(self):
         self.drafting = True
@@ -232,16 +236,15 @@ class Call:
     def turn(self, event):
         kind = event["type"]
         if kind == "turn_start":
+            was_playing = self.playing
+            self.interruptions += int(was_playing)
+            self.discarded += int(self.drafting and not self.committed)
             self.cancel()
+            self.flush_start = time.monotonic() if was_playing else None
             self.listening_turn = True
             self.start = max(0, event["start_ms"] // 320 - 1)
-        elif kind == "interrupt" and self.playing and not self.profile:
-            # The browser retains its low-latency overlap shortcut. On the Mac
-            # a background speech prediction can be residual speaker sound.
-            # Keep the native reply queued until Fish reports turn_start,
-            # including recovered turns. No new user turn follows a false hit.
-            self.cancel()
         elif kind == "resumed":
+            self.discarded += int(self.drafting and not self.committed)
             self.cancel()
         elif kind == "eager" and not self.drafting:
             self.draft()
@@ -317,6 +320,9 @@ class Call:
                 self.play(phrase, samples)
             else:
                 self.buffer.append((phrase, samples))
+        elif kind == "context":
+            self.context_turns, self.summarized = payload
+            self.send("context", turns=self.context_turns, summarized=self.summarized)
         elif kind == "done":
             self.finished = True
         self.check_done()
@@ -328,13 +334,21 @@ class Call:
         tone = message.get("tone", "Natural")
         length = message.get("length", "Standard")
         note = message.get("instructions", "")
-        if (voice not in ("warm", "husky", "conversational") or
+        expression = message.get("expression", "Expressive")
+        pause = message.get("pause", "Natural")
+        extended = message.get("extended", True)
+        if (pause not in ("Quick", "Natural", "Patient") or
+                expression not in ("Steady", "Subtle", "Expressive") or
+                type(extended) is not bool or
+                voice not in ("warm", "husky", "conversational") or
                 tone not in ("Natural", "Gentle", "Playful", "Direct") or
                 length not in ("Brief", "Standard", "Detailed") or
                 not isinstance(note, str) or len(note) > 500 or "<" in note or ">" in note):
             raise ValueError("Invalid voice settings")
         self.voice = voice
-        self.profile = dict(tone=tone, instructions=note, length=length)
+        self.pause = pause
+        self.profile = dict(tone=tone, instructions=note, length=length,
+                            expression=expression, extended=extended)
 
     def control(self, message):
         kind = message["type"]
@@ -356,7 +370,10 @@ class Call:
         elif kind == "stop":
             self.cancel()
         elif message.get("id") == self.key:
-            if kind == "playing":
+            if kind == "flushed" and self.flush_start is not None:
+                self.send("flush_latency", ms=round((time.monotonic() - self.flush_start)*1000))
+                self.flush_start = None
+            elif kind == "playing":
                 self.playing = message["value"] is True
                 if not self.playing and self.finished and not self.pending:
                     self.finish_memory()
@@ -373,7 +390,8 @@ class Call:
                 self.heard = answer
                 if not self.command or self.command[0] != "FORGET":
                     self.history.append((self.key, answer))
-                self.history = self.history[-5:]
+                # Include one overflow turn for the Thinker to compact off the live path.
+                self.history = self.history[-13:] if self.profile.get("extended", True) else self.history[-5:]
 
 
 def serve(pool, no_browser=False):

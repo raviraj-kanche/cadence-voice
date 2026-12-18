@@ -2,12 +2,14 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import heapq
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
 import unicodedata
+import tempfile
 
 import numpy as np
 
@@ -30,6 +32,11 @@ def parse_extraction(output):
     text = output.strip()
     fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
     return json.loads(fence[1] if fence else text)
+
+
+AFFECT = re.compile(r"\b(?:emotions?|moods?|feelings?|tone of voice|emotional state|"
+                    r"happy|sad(?:ness)?|excited|excitement|angry|upset|frustrated|"
+                    r"frustration|nervous|lonely|anxious|distressed|cheerful)\b", re.I)
 
 
 def clean(value, limit=300):
@@ -55,6 +62,7 @@ class Store:
             raise PermissionError("Invalid memory directory")
         directory.chmod(0o700)
         path = directory / "memory.sqlite3"
+        existed = path.exists() and path.stat().st_size > 0
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             os.fchmod(fd, 0o600)
@@ -64,9 +72,89 @@ class Store:
         self.db = sqlite3.connect(path, timeout=1)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA secure_delete=ON")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if existed and version < 6:
+            fd, backup = tempfile.mkstemp(prefix="pre-phase-6-", suffix=".sqlite3", dir=directory)
+            os.close(fd)
+            copy = sqlite3.connect(backup)
+            try:
+                self.db.backup(copy)
+                if copy.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("Invalid migration backup")
+            finally:
+                copy.close()
         self.db.execute("""CREATE TABLE IF NOT EXISTS memories(
             id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, topic TEXT, text TEXT,
             created TEXT, updated TEXT, vector BLOB, UNIQUE(kind,topic))""")
+
+        if version < 6:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                self.db.execute("""CREATE TABLE IF NOT EXISTS reviewed(
+                    a INTEGER REFERENCES memories(id) ON DELETE CASCADE,
+                    b INTEGER REFERENCES memories(id) ON DELETE CASCADE,
+                    decision TEXT NOT NULL, PRIMARY KEY(a,b))""")
+                self.db.execute("""CREATE TRIGGER IF NOT EXISTS review_changed AFTER UPDATE ON memories
+                    WHEN OLD.text != NEW.text OR OLD.topic != NEW.topic
+                    BEGIN DELETE FROM reviewed WHERE a=NEW.id OR b=NEW.id; END""")
+                self.deduplicate()
+                self.db.execute("PRAGMA user_version=6")
+
+    @staticmethod
+    def canonical(text):
+        return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+    def deduplicate(self):
+        seen = set()
+        rows = self.db.execute("SELECT id,topic,text FROM memories WHERE kind='fact' ORDER BY updated DESC,id DESC").fetchall()
+        for row in rows:
+            key = subject(self.canonical(row["topic"])), self.canonical(row["text"])
+            if key in seen:
+                self.db.execute("DELETE FROM memories WHERE id=?", (row["id"],))
+            seen.add(key)
+
+    def suggestions(self):
+        rows = self.db.execute("SELECT * FROM memories WHERE kind='fact' ORDER BY updated DESC,id DESC").fetchall()
+        ignored = {tuple(r) for r in self.db.execute("SELECT a,b FROM reviewed")}
+        if len(rows) < 2:
+            return []
+        vectors = np.stack([np.frombuffer(row["vector"], np.float32) for row in rows])
+        vectors /= np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+        canonical = [self.canonical(row["text"]) for row in rows]
+
+        def candidates():
+            for i, left in enumerate(rows[:-1]):
+                scores = vectors[i+1:] @ vectors[i]
+                for j in np.flatnonzero(scores >= .88):
+                    right = rows[i+1+j]
+                    if tuple(sorted((left["id"], right["id"]))) in ignored:
+                        continue
+                    if canonical[i] == canonical[i+1+j]:
+                        continue
+                    yield dict(first=left["id"], second=right["id"],
+                               firstUpdated=left["updated"], secondUpdated=right["updated"],
+                               score=min(1., float(scores[j])))
+
+        # Keep only the review page in memory even if many pairs are similar.
+        return heapq.nlargest(50, candidates(), key=lambda p: p["score"])
+
+    def review(self, action, pair, text):
+        if not isinstance(pair, dict) or action not in ("keep", "dismiss", "merge"):
+            raise ValueError("Invalid review")
+        keys = ("first", "second", "firstUpdated", "secondUpdated")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not any(all(p[k] == pair.get(k) for k in keys) for p in self.suggestions()):
+                raise ValueError("Suggestion changed. Refresh memory.")
+            a, b = pair["first"], pair["second"]
+            if action == "merge":
+                topic = self.db.execute("SELECT topic FROM memories WHERE id=?", (a,)).fetchone()[0]
+                self._put("fact", topic, clean(text, 480))
+                self.db.execute("DELETE FROM memories WHERE id=?", (b,))
+                self.deduplicate()
+            else:
+                self.db.execute("INSERT INTO reviewed VALUES (?,?,?)", (*sorted((a,b)), action))
 
     def items(self):
         return [dict(row) for row in self.db.execute(
@@ -122,6 +210,7 @@ class Store:
                 raise ValueError("Unknown memory")
             if action == "edit":
                 self._put(row["kind"], row["topic"], clean(text, 480))
+                self.deduplicate()
             elif action == "delete":
                 self.db.execute("DELETE FROM memories WHERE id=?", (ident,))
             else:
@@ -153,11 +242,14 @@ class Store:
         try:
             query = clean(query, 100) if query else ""
             entries = [(subject(clean(k, 60)), clean(v, 180))
-                       for k, v in facts.items()]
+                       for k, v in facts.items() if not AFFECT.search(k.replace("_", " "))]
+            entries = [(k, v) for k, v in entries if not AFFECT.search(v)]
             # Keep factual values in one place so correcting or deleting a
             # fact cannot resurrect it through a duplicate summary.
             summary = ("Updated personal details." if entries else data.get("summary", ""))
             summary = clean(summary, 160) if summary else ""
+            if AFFECT.search(summary):
+                summary = ""
         except ValueError:
             return []
         with self.db:
@@ -167,11 +259,11 @@ class Store:
                 if old and key != old[0]:
                     exists = self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?",
                                              (key,)).fetchone()
-                    if exists:
-                        self.db.execute("DELETE FROM memories WHERE kind='fact' AND topic=?", (old[0],))
-                    else:
+                    if not exists:
                         key = old[0]
                 self._put("fact", key, text)
+            if entries:
+                self.deduplicate()
             if summary:
                 row = self.db.execute("SELECT text FROM memories WHERE kind='summary' AND topic=?",
                                       (session,)).fetchone()

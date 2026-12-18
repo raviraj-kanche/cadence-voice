@@ -2,15 +2,35 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
+## Phase 6 · December 18, 2026
+
+The [30-minute replay](soak.json) used synthetic caller audio, simulated playback and temporary memory. All 5,624 frames returned detector results. The replay completed 116 replies, 23 interruptions and 116 memory jobs, with zero memory failures, scheduling gaps or queued frames. Recent context reached 12 exchanges. The Thinker reported an earlier brief on 99 replies. Two previous runs ended when the detector backlog exceeded three seconds. The first coincided with host sleep. The final run used `caffeinate -di .venv/bin/python soak.py`. The harness now reports scheduler stalls over one second and pauses its synthetic clock across them.
+
+| Measurement | Observed | Goal |
+|---|---:|---:|
+| Idle workers in [short replay](benchmark.json) | 27.6 GiB | <29 GiB |
+| Peak workers in long replay | 31.1 GiB | <34 GiB |
+| Median detector time | 40 ms (p95 51 ms) | <50 ms median |
+| Median confirmed turn to simulated playback | **593 ms** | <250 ms |
+| Median synthesis | 2.21× | ≥2.2× |
+| Confirmed interruption to simulated flush acknowledgment | 1 ms median, 1 ms max | <100 ms |
+| Native app after normal relaunch | 58.2 MiB | <250 MiB |
+
+First playback missed the target and was slower than Phase 5. The run changed multiple factors including context length and expressive prompts. It does not isolate a single cause. Worker totals exclude the server, MiniLM and native app. The native process measured 344.9 MiB immediately after the hardware diagnostic, above the app goal. Normal idle memory was measured separately after relaunch.
+
+The short replay matched all 26 reference decisions, canceled playback 673 ms after simulated caller onset and replied “56.” The private dragon story replay interrupted after 964 ms and completed nine continuation phrases totaling 166 words. These onset times include waiting for Fish to recognize speech. The flush measurement starts after confirmation and ends at a software acknowledgment. Neither measures the instant the speakers go quiet. The default detector ignored the recorded “mm-hmm”, a shaped noise burst and two synthesized laugh-like pulses. Real coughs, laughter, story coherence and perceived expressiveness still require live assessment.
+
+The installed build played all 12 Warm packets in 8.124 seconds on built-in devices at 96 kHz with voice processing enabled. It discarded 27 microphone packets and detected zero onsets. Quitting stopped the server and workers. Reopening automatically loaded all three at 27.3 GiB idle. The migrated database passed SQLite quick_check at schema version 6, with an owner-only backup.
+
 ## December 18 native playback check
 
 The revised native player converted ten packets, including a 512-sample sentence tail, to the same output as a single buffer. Maximum sample difference was zero at 44.1, 48 and 96 kHz. The installed app played all 12 packets of the 8.081-second Warm reference through the built-in speakers in 8.121 seconds, with voice processing active at 96 kHz mono. It discarded 27 microphone packets. No render errors appeared during the test. This measures completion timing and conversion continuity. It cannot establish subjective intelligibility in a live call.
 
 ## Phase 5 native macOS client
 
-The [15-minute replay](soak.json) used the Python WebSocket client, synthetic speech, simulated playback and a temporary database. All 2,812 frames returned detector results. The run completed 58 replies, 11 interruptions and 58 memory jobs with zero failures. The maximum queue was zero. Median detection was 40 ms (p95 48.35 ms), median confirmation to simulated playback was 264.5 ms and median synthesis was 2.19×. Combined physical footprint for the three workers peaked at 31.7 GiB. This excludes the server, MiniLM and the Mac app.
+The Phase 5 15-minute replay used the Python WebSocket client, synthetic speech, simulated playback and a temporary database. All 2,812 frames returned detector results. The run completed 58 replies, 11 interruptions and 58 memory jobs with zero failures. The maximum queue was zero. Median detection was 40 ms (p95 48.35 ms), median confirmation to simulated playback was 264.5 ms and median synthesis was 2.19×. Combined physical footprint for the three workers peaked at 31.7 GiB. This excludes the server, MiniLM and the Mac app.
 
-The [short replay](benchmark.json) matched all 26 detector decisions and answered “Fifty-six” after the interruption. Playback cancellation took 370 ms in the simulation. The short response synthesized at 1.92×, below the 2× target. Worker footprint measured 27.6 GiB idle and 30.3 GiB peak.
+The Phase 5 short replay matched all 26 detector decisions and answered “Fifty-six” after the interruption. Playback cancellation took 370 ms in the simulation. The short response synthesized at 1.92×, below the 2× target. Worker footprint measured 27.6 GiB idle and 30.3 GiB peak.
 
 The authenticated Swift WebSocket check sent a synthetic question, confirmed the Warm configuration and received “56” with 102,400 bytes of PCM. The server rejected an invalid key and refused shutdown mid-call, then unloaded when idle. The installed release app connected to the normal server on port 8765 and measured 68.8 MiB of idle physical footprint. The three workers measured 27.3 GiB at that point.
 

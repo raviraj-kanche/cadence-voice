@@ -7,15 +7,27 @@ struct SessionCheck {
         model.notes = [Note(id: 1, kind: "summary", text: "Example", created: "", updated: "")]
         model.history = ["Last response"]
         model.page = .memory
+        let pair = Suggestion(first: 1, second: 2, firstUpdated: "A", secondUpdated: "B", score: 0.93)
+        model.reviewing = pair
+        model.suggestions = [pair]
         model.privateCall = true
+        precondition(model.suggestions.isEmpty && model.reviewing == nil)
         precondition(model.notes.isEmpty && model.history.isEmpty && model.page == .call)
         model.active = true
         func deliver(_ type: String, _ id: Int = 1) throws {
-            let data = try JSONSerialization.data(withJSONObject: ["type":type, "id":id, "ms":38, "backlog":1])
+            let data = try JSONSerialization.data(withJSONObject: ["type":type, "id":id, "ms":38, "backlog":1,
+                "interruptions":1, "discarded":2, "turns":9, "summarized":true] as [String:Any])
             try model.receive(JSONDecoder().decode(Packet.self, from: data))
         }
         try deliver("flush")
         precondition(model.connected && model.state == "Listening…")
+        precondition(model.interruptions == 1 && model.discarded == 2)
+        try deliver("context")
+        try deliver("flush_latency")
+        precondition(model.contextTurns == 9 && model.summarized && model.flushLatency == 38)
+        model.clear()
+        precondition(model.contextTurns == 0 && !model.summarized)
+        try deliver("flush")
         try deliver("tick")
         precondition(model.detector == 38 && model.queued == 1)
         try deliver("thinking")

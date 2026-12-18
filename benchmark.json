@@ -4,16 +4,16 @@
   "idle_gib": 27.6,
   "atd_matches": 26,
   "fixture_size": 26,
-  "detector_median_ms": 39.5,
-  "detector_p95_ms": 48,
+  "detector_median_ms": 39.0,
+  "detector_p95_ms": 50,
   "max_backlog": 0,
   "voice_speed": [
-    1.92
+    1.93
   ],
   "turn_to_audio_ms": [
-    268,
-    5
+    360,
+    0
   ],
-  "peak_worker_footprint_gib": 30.3,
-  "interrupt_to_flush_ms": 370
+  "peak_worker_footprint_gib": 29.4,
+  "interrupt_to_flush_ms": 673
 }

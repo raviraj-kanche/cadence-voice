@@ -29,9 +29,16 @@ def check(backend):
     from scipy.signal import resample_poly
     ack, rate = sf.read("voices/mm-hmm.wav", dtype="float32")
     ack = resample_poly(ack, 16000, rate)
-    for label, clip in [("ack", ack), ("speech", pcm[:5120*15])]:
+    # Deterministic acoustic proxies only. Real-room sounds still need listening tests.
+    rng = np.random.default_rng(6)
+    cough = rng.normal(0, .09, 3200) * np.hanning(3200)
+    t = np.arange(2400) / 16000
+    laugh = np.tile(np.r_[.14 * np.sin(2*np.pi*(310-230*t)*t) * np.hanning(len(t)),
+                          np.zeros(1200)], 2)
+    for label, clip in [("ack", ack), ("noise burst", cough), ("laugh pulses", laugh),
+                        ("speech", pcm[:5120*15])]:
         detector.reset()
-        audio = np.pad(clip, (5120*3, 5120*7 + 240))
+        audio = np.pad(clip.astype(np.float32), (5120*3, 5120*7 + 240))
         events, tokens = [], []
         for i in range((len(audio)-240)//5120):
             frame = audio[i*5120 + (240 if i else 0):(i+1)*5120+240]
@@ -42,14 +49,12 @@ def check(backend):
             events.extend((i, e["type"]) for e in result)
         print(label, events)
         if label == "speech":
-            assert events[:2] == [(5, "interrupt"), (6, "turn_start")]
+            assert events[0] == (6, "turn_start")
             assert events[-1] == (23, "turn_end")
+        elif label == "ack":
+            assert "backchannel" in tokens and not events, events
         else:
-            # Baseline fires an early interruption before Fish classifies this clip.
-            # Accept suppression too, but reject opening a new user turn.
-            assert "backchannel" in tokens and events in ([], [(3, "interrupt")]), events
-            if events:
-                print("WARNING: mm-hmm caused an early interrupt (also seen on torch)")
+            assert not events, events
 
     # Force both reset paths without waiting for a ten-minute session.
     for reason in ("quiet", "hard"):
