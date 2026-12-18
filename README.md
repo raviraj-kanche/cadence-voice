@@ -2,9 +2,48 @@
 
 A local, full-duplex speech-to-speech assistant for macOS. Speak into your Mac’s microphone, hear a spoken reply, and interrupt it with a new question. The microphone stays active during playback unless you mute it.
 
-Cadence runs Fish Realtime1-Mini and S2-Pro on Apple Silicon. It uses a browser for audio capture and playback and a Python server for inference. Once setup finishes, calls work offline without LM Studio, a cloud API, or an API key.
+Cadence runs Fish Realtime1-Mini and S2-Pro on Apple Silicon. The native SwiftUI app and the Chrome client share a local Python inference server. Once setup finishes, calls work offline without LM Studio, a cloud API, or an API key.
 
-## Start a call
+## Native Mac app
+
+After [first-time setup](#first-time-setup), use macOS 15 or later and Xcode 16.2 or compatible. From this folder, build and open the app with
+
+```bash
+./apps/macos/build.sh --install
+open "$HOME/Applications/Cadence.app"
+```
+
+Once installed, open **Cadence** from Spotlight. The app uses this checkout’s Python environment, models and voice files. Rebuild if you move the folder. Quit Cadence before reinstalling. The installer backs up an existing Cadence build in `~/Applications`. This locally signed build is for this Mac. It is not notarized for distribution.
+
+1. Wait for **Ready to talk**. Cadence reuses the running local server or starts one without opening Chrome. Only one client can be in a call.
+2. In **Settings → Audio**, choose the built-in microphone and speakers or leave both at System Default if macOS already uses them. Echo cancellation is enabled by default. **Test microphone** displays the input level for ten seconds without sending audio to the server.
+3. For a call without saved context, turn on **Private** before starting. This hides memory and skips recall and saving. Personal instructions from Settings still apply. The private default for future launches is in Settings.
+4. Click **Start Call** and allow microphone access. If access was denied, check **System Settings → Privacy & Security → Microphone**. Ask for a story, then interrupt with a new question. Check that the Mac does not respond to its own speakers. **End Call** releases the microphone. Closing the window keeps the call active.
+5. Use **Memory** to search, edit or delete local facts and summaries after a call. The call history displays the assistant’s played replies. **Clear** resets the current conversation without deleting saved memories.
+
+The default reference is [warm.wav](voices/warm.wav). Change the voice, rasp, listening sounds, tone, instructions and reply length before a call. Voice previews play the reference file. The menu bar controls and floating panel share the main call.
+
+| Shortcut | Action |
+| --- | --- |
+| Option Space | Toggle the floating panel without starting a call |
+| Command Return | Start or end a call |
+| Command Shift M | Mute or unmute |
+| Command . | Stop the current reply |
+| Command , | Open Settings |
+
+Change the global shortcut in Settings if another app uses it. If macOS requests approval for launch at login, open **System Settings → General → Login Items**. Sleep or a device configuration change ends the audio session. Start a new call once the devices are ready.
+
+**Models → Unload All** stops the server and all three workers. **Restart Engine** applies the selected detector. Quit stops an app-launched engine and leaves an independently started server running. To avoid loading the models at launch, turn off auto-load in Settings.
+
+### Native checks and rollback
+
+- For a brief built-in hardware test, quit Cadence and run `open "$HOME/Applications/Cadence.app" --args --check-audio`. This activates the microphone with echo cancellation, discards the captured packets locally and plays silence. It checks playback completion without starting a model call. The banner reports the client sample rates and result. Dismiss it before starting a call.
+- For an audible test, quit Cadence and run `open "$HOME/Applications/Cadence.app" --args --check-speech`. Cadence plays the Warm reference in streamed packets through the default speakers with voice processing enabled. Microphone audio is discarded locally. The test reports the number of completed packets and playback duration.
+- Run `./apps/macos/test-audio.sh` for accelerated offline audio checks. This does not measure acoustic echo or real speaker latency.
+- With the normal server stopped, run `./start.sh --test-memory --no-browser`. Once all three workers are ready, run `./apps/macos/test-protocol.sh` from another terminal for a synthetic native call. Stop the temporary server with Ctrl+C when done.
+- The [native plan](docs/plans/phase-5-native-macos-app.md) lists the remaining hardware and accessibility checks. To use Chrome with this version, quit the app and follow the instructions below. To revert the code to the Phase 4 checkpoint, first preserve any local changes, unload the models, quit Cadence and run `git switch -c restore-phase-4 pre-phase-5` in a clean checkout. Start with `./start.sh`. Switching code does not restore or remove the SQLite database.
+
+## Start a call in Chrome
 
 If you have already run setup, open Terminal in the project directory and run
 
@@ -18,6 +57,8 @@ If you have already run setup, open Terminal in the project directory and run
 4. Ask for a story, then interrupt with “Wait, what’s seven times eight?” The story should stop and the assistant should answer the new question.
 
 The server accepts one call at a time. **End call** releases the microphone and leaves the models loaded for the next call.
+
+The native app uses a per-launch access key in the owner-only, Git-ignored file `.cadence-native` for native status, calls, saved memory and shutdown. Keep it private. Chrome uses same-origin checks for calls and saved memory. Public loopback status contains no saved text.
 
 ## Stop the server and unload all three models
 
@@ -114,13 +155,19 @@ Audio flows in both directions at once. The assistant uses a cascade with an int
 | --- | --- | --- |
 | Turn detection | [Realtime1-Mini ATD](https://huggingface.co/fishaudio/realtime1-mini-atd) · MLX 4-bit by default | Monitors microphone audio during playback and signals speech, turn endings, and interruptions. |
 | Response | [Realtime1-Mini Thinker](https://huggingface.co/pratikgx/realtime1-mini-thinker-mlx-4bit) · MLX 4-bit | Takes speech and conversation context as input and generates text phrases. |
-| Speech | [Fish Audio S2-Pro](https://huggingface.co/mlx-community/fish-audio-s2-pro-bf16) · MLX INT4 at load time | Synthesizes each phrase using the voice reference and streams audio back to the browser. |
+| Speech | [Fish Audio S2-Pro](https://huggingface.co/mlx-community/fish-audio-s2-pro-bf16) · MLX INT4 at load time | Synthesizes each phrase using the voice reference and streams audio to the active client. |
 
-[index.html](index.html) and [mic.js](mic.js) capture 16 kHz microphone audio and play 44.1 kHz replies. [server.py](server.py) coordinates the three worker processes over a local WebSocket. It can start drafting before a turn ends, holds audio until the turn is confirmed, and tells the browser to discard queued audio on interruption.
+[index.html](index.html) and [mic.js](mic.js) capture 16 kHz microphone audio and play 44.1 kHz replies. [server.py](server.py) coordinates the three worker processes over a local WebSocket. It can start drafting before a turn ends, holds audio until the turn is confirmed, and tells the client to discard queued audio on interruption.
 
-The server binds to `127.0.0.1:8765`. The browser sends microphone audio to `/call` on that local server. [Model status](http://127.0.0.1:8765/status) reports readiness, errors, and memory use.
+The server binds to `127.0.0.1:8765`. Both clients send microphone audio to `/call` on that local server. [Model status](http://127.0.0.1:8765/status) reports readiness, errors, and memory use.
 
 ### Interruptions and listening sounds
+
+The native client waits for Fish to recognize a new turn before discarding a reply. A background speech prediction by itself no longer clears the story. This may add a few hundred milliseconds when interrupting by voice. **Stop Reply** remains immediate. The browser keeps the earlier fast overlap behavior.
+
+Story requests ask for a complete narrative. Saying “continue” asks Cadence to pick up from the last completed phrase. The maximum response lengths are 128 tokens for Brief, 384 for Standard and 640 for Detailed. These are upper bounds, so a long narrative can still reach its limit.
+
+With echo cancellation enabled, the Mac app leaves reply volume steady until Fish confirms an interruption. It converts the 44.1 kHz speech stream continuously to the device rate before scheduling playback. With echo cancellation off, microphone activity can temporarily lower the volume.
 
 The browser looks for four consecutive 20 ms windows of elevated microphone energy during a reply. It lowers the volume temporarily while the Fish detector decides whether to cancel playback. Background noise can also trigger a dip. The volume recovers automatically after quiet or 650 ms. This timing describes the software settings, not measured speaker latency.
 
@@ -137,7 +184,9 @@ In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three wo
 | Check | How to run | Output |
 | --- | --- | --- |
 | Microphone test | Run `node test_mic.cjs` with Node.js installed. | Checks the 80 ms trigger, release, noise bursts, and microphone frame sizes. |
-| Conversation tests | Run `.venv/bin/python -m unittest test_conversation test_memory` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
+| Conversation tests | Run `.venv/bin/python -m unittest test_conversation test_memory test_native` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
+| Native story continuation | With the normal server ready and idle, run `.venv/bin/python apps/macos/Tests/story.py`. | Uses private mode, synthetic speech and simulated playback to interrupt a story and check that the reply continues. |
+| Native integration | With the server stopped, run `.venv/bin/python apps/macos/Tests/LocalServer.py`. | Starts a disposable server, tests the Swift client, checks busy protection and unloads the models. |
 | Decoder comparison | Run `.venv/bin/python check_decoder.py` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |
 | Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmark.json) with detector and simulated interruption results. |
 | Memory restart test | Stop the server and run `.venv/bin/python check_memory.py --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |

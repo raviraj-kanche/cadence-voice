@@ -1,0 +1,42 @@
+import SwiftUI
+
+@main
+struct SessionCheck {
+    @MainActor static func main() throws {
+        let model = Session()
+        model.notes = [Note(id: 1, kind: "summary", text: "Example", created: "", updated: "")]
+        model.history = ["Last response"]
+        model.page = .memory
+        model.privateCall = true
+        precondition(model.notes.isEmpty && model.history.isEmpty && model.page == .call)
+        model.active = true
+        func deliver(_ type: String, _ id: Int = 1) throws {
+            let data = try JSONSerialization.data(withJSONObject: ["type":type, "id":id, "ms":38, "backlog":1])
+            try model.receive(JSONDecoder().decode(Packet.self, from: data))
+        }
+        try deliver("flush")
+        precondition(model.connected && model.state == "Listening…")
+        try deliver("tick")
+        precondition(model.detector == 38 && model.queued == 1)
+        try deliver("thinking")
+        precondition(model.thinking)
+        model.mute()
+        precondition(model.state == "Muted")
+        model.mute()
+        model.stopReply()
+        try deliver("thinking")
+        precondition(!model.thinking)
+        try deliver("flush", 2)
+        try deliver("thinking", 1)
+        precondition(!model.thinking)
+        try deliver("thinking", 2)
+        precondition(model.thinking)
+        model.history = ["Private response"]
+        model.end()
+        precondition(!model.occupied && model.history.isEmpty && !model.connected)
+        let io = DuplexAudio()
+        io.flush()
+        io.stop()
+        print("Private mode, session transitions, stale packets and early audio teardown passed.")
+    }
+}

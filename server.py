@@ -1,4 +1,6 @@
 import argparse
+import os
+import native_access
 import tempfile
 import asyncio
 import ctypes
@@ -54,6 +56,8 @@ class Pool:
         self.epoch = mp.Value("q", 0)
         self.memory = None
         self.testing = False
+        self.native_key = None
+        self.stopping = False
         self.queues = {}
         self.processes = {}
         self.ready = set()
@@ -101,7 +105,7 @@ class Pool:
         self.peak = max(total, self.peak)
         if total >= 72:
             self.failure = "Worker memory reached 72 GiB. Models unloaded. Restart the server."
-        return dict(test_memory=self.testing,
+        return dict(service="cadence", protocol=5, busy=self.call is not None, test_memory=self.testing,
                     memory_warning=self.memory.warning if self.memory else "",
                     jobs_pending=self.memory.pending if self.memory else 0,
                     jobs_processed=self.memory.saved if self.memory else 0,
@@ -160,6 +164,8 @@ class Call:
         self.messages = asyncio.Queue()
         self.history = []
         self.rasp = 0
+        self.voice = "warm"
+        self.profile = {}
         self.ack_enabled = False
         self.ack_count = 0
         self.next_ack = 0
@@ -218,8 +224,8 @@ class Call:
 
     def generate(self, searched=False):
         request = (self.audio, self.history.copy())
-        if self.notes is not None:
-            request += (dict(memory=self.notes, searched=searched),)
+        if self.notes is not None or self.profile:
+            request += (dict(memory=self.notes, searched=searched, **self.profile),)
         self.pool.queues["thinker"].put((self.key, request))
 
     def turn(self, event):
@@ -228,7 +234,11 @@ class Call:
             self.cancel()
             self.listening_turn = True
             self.start = max(0, event["start_ms"] // 320 - 1)
-        elif kind == "interrupt" and self.playing:
+        elif kind == "interrupt" and self.playing and not self.profile:
+            # The browser retains its low-latency overlap shortcut. On the Mac
+            # a background speech prediction can be residual speaker sound.
+            # Keep the native reply queued until Fish reports turn_start,
+            # including recovered turns. No new user turn follows a false hit.
             self.cancel()
         elif kind == "resumed":
             self.cancel()
@@ -294,7 +304,7 @@ class Call:
                 self.pool.memory.spawn(self.pool.memory.command(self, self.key))
         elif kind == "phrase":
             self.pending += 1
-            self.pool.queues["voice"].put((key, (payload[0], self.rasp)))
+            self.pool.queues["voice"].put((key, (payload[0], self.rasp, self.voice)))
         elif kind == "audio":
             phrase, samples, elapsed = payload
             self.voice_samples += len(samples)
@@ -310,11 +320,26 @@ class Call:
             self.finished = True
         self.check_done()
 
+    def configure(self, message):
+        if self.count:
+            raise ValueError("Settings must precede capture")
+        voice = message.get("voice", "warm")
+        tone = message.get("tone", "Natural")
+        length = message.get("length", "Standard")
+        note = message.get("instructions", "")
+        if (voice not in ("warm", "husky", "conversational") or
+                tone not in ("Natural", "Gentle", "Playful", "Direct") or
+                length not in ("Brief", "Standard", "Detailed") or
+                not isinstance(note, str) or len(note) > 500 or "<" in note or ">" in note):
+            raise ValueError("Invalid voice settings")
+        self.voice = voice
+        self.profile = dict(tone=tone, instructions=note, length=length)
+
     def control(self, message):
         kind = message["type"]
         if kind == "ack":
             self.ack_enabled = message.get("value") is True
-        elif kind == "rasp" and message.get("voice") == "warm":
+        elif kind == "rasp" and message.get("voice") == self.voice:
             value = message.get("value")
             if type(value) is int and 0 <= value <= 100:
                 self.rasp = value
@@ -351,7 +376,7 @@ class Call:
 
 
 def serve(pool, no_browser=False):
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+    from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request, HTTPException
     from fastapi.responses import FileResponse
     from contextlib import asynccontextmanager
     import uvicorn
@@ -361,6 +386,7 @@ def serve(pool, no_browser=False):
 
     @asynccontextmanager
     async def lifespan(app):
+        pool.native_key = native_access.publish()
         task = asyncio.create_task(pool.dispatch())
         monitor = asyncio.create_task(pool.monitor())
         if not no_browser:
@@ -393,9 +419,26 @@ def serve(pool, no_browser=False):
     def status():
         return pool.status()
 
+    @app.get("/native/status")
+    def native_status(request: Request):
+        if not native_access.native(request.headers, pool.native_key):
+            raise HTTPException(403)
+        return pool.status()
+
+    @app.post("/native/unload")
+    async def unload(request: Request):
+        if not native_access.native(request.headers, pool.native_key):
+            raise HTTPException(403)
+        if pool.call or pool.stopping:
+            raise HTTPException(409)
+        pool.stopping = True
+        asyncio.get_running_loop().call_later(.25, os.kill, os.getpid(), signal.SIGTERM)
+        return {"stopping": True}
+
     @app.websocket("/call")
     async def connect(ws: WebSocket):
-        if ws.headers.get("origin") not in ("http://127.0.0.1:8765", "http://localhost:8765"):
+        native = native_access.native(ws.headers, pool.native_key)
+        if not native and not native_access.browser(ws.headers):
             await ws.close()
             return
         mode = ws.query_params.get("memory", "private")
@@ -404,7 +447,7 @@ def serve(pool, no_browser=False):
             await ws.close()
             return
         await ws.accept()
-        if pool.call or len(pool.ready) != 3 or pool.failure:
+        if pool.stopping or pool.call or len(pool.ready) != 3 or pool.failure:
             await ws.close(1013)
             return
         call = pool.call = Call(pool)
@@ -423,7 +466,12 @@ def serve(pool, no_browser=False):
                 if "bytes" in msg:
                     call.feed(msg["bytes"])
                 else:
-                    call.control(json.loads(msg["text"]))
+                    control = json.loads(msg["text"])
+                    if native and control.get("type") == "configure":
+                        call.configure(control)
+                        call.send("configured", text=call.voice)
+                    else:
+                        call.control(control)
         except WebSocketDisconnect:
             pass
         except (RuntimeError, ValueError, KeyError) as exc:
@@ -445,11 +493,26 @@ def serve(pool, no_browser=False):
         uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False)
     finally:
         signal.signal(signal.SIGTERM, previous)
+        if pool.native_key and native_access.TOKEN_FILE.exists() and native_access.TOKEN_FILE.read_text() == pool.native_key:
+            native_access.TOKEN_FILE.unlink()
 
 
 def run(args, test_directory=None):
     from memory_store import HOME
     from memory_service import Service
+    import fcntl
+    lock = None
+    if not args.check:
+        import socket
+        lock = open(".cadence-native.lock", "a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with socket.create_connection(("127.0.0.1", 8765), timeout=.3):
+                raise SystemExit("Port 8765 is already in use")
+        except ConnectionRefusedError:
+            pass
+        except BlockingIOError:
+            raise SystemExit("Cadence is already running")
     pool = Pool(args.atd_backend)
     pool.testing = test_directory is not None
     pool.memory = Service(pool, test_directory if pool.testing else HOME)
@@ -463,6 +526,8 @@ def run(args, test_directory=None):
     finally:
         pool.close()
         pool.memory.db.close()
+        if lock:
+            lock.close()
 
 
 if __name__ == "__main__":

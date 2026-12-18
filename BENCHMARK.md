@@ -2,6 +2,20 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
+## December 18 native playback check
+
+The revised native player converted ten packets, including a 512-sample sentence tail, to the same output as a single buffer. Maximum sample difference was zero at 44.1, 48 and 96 kHz. The installed app played all 12 packets of the 8.081-second Warm reference through the built-in speakers in 8.121 seconds, with voice processing active at 96 kHz mono. It discarded 27 microphone packets. No render errors appeared during the test. This measures completion timing and conversion continuity. It cannot establish subjective intelligibility in a live call.
+
+## Phase 5 native macOS client
+
+The [15-minute replay](soak.json) used the Python WebSocket client, synthetic speech, simulated playback and a temporary database. All 2,812 frames returned detector results. The run completed 58 replies, 11 interruptions and 58 memory jobs with zero failures. The maximum queue was zero. Median detection was 40 ms (p95 48.35 ms), median confirmation to simulated playback was 264.5 ms and median synthesis was 2.19×. Combined physical footprint for the three workers peaked at 31.7 GiB. This excludes the server, MiniLM and the Mac app.
+
+The [short replay](benchmark.json) matched all 26 detector decisions and answered “Fifty-six” after the interruption. Playback cancellation took 370 ms in the simulation. The short response synthesized at 1.92×, below the 2× target. Worker footprint measured 27.6 GiB idle and 30.3 GiB peak.
+
+The authenticated Swift WebSocket check sent a synthetic question, confirmed the Warm configuration and received “56” with 102,400 bytes of PCM. The server rejected an invalid key and refused shutdown mid-call, then unloaded when idle. The installed release app connected to the normal server on port 8765 and measured 68.8 MiB of idle physical footprint. The three workers measured 27.3 GiB at that point.
+
+The Swift audio check processed 30 minutes of generated 48 kHz mono audio, including mute, onset detection and reset. It produced 5,624 complete packets before reset. A separate accelerated AVAudioEngine render completed 79,380,000 samples at 44.1 kHz. These tests run offline. The installed app also passed a brief hardware check on the built-in MacBook Pro microphone and speakers. With voice processing enabled and both client buses at the aggregate device rate of 96 kHz mono, eight microphone packets arrived and silent playback completed. Forcing 48 kHz on this setup had caused a render error. Acoustic echo suppression with audible speech, physical playback latency, thermal behavior during a live call and sustained animation frame rate still need on-device assessment.
+
 ## Phase 4 local memory
 
 All December 17 tests used synthetic speech and temporary local databases. The three-worker footprint measures ATD, Thinker and S2-Pro. It excludes the Python server, MiniLM inside that server, the browser and other system memory.
@@ -26,11 +40,11 @@ The median paired difference was −33 ms. These five pairs met the target of le
 
 ### Short replay
 
-The [short replay](benchmark.json) matched 26/26 official detector decisions. It completed two memory jobs and answered “Fifty-six” after an interruption. Median detector time was 39.5 ms and p95 was 43 ms. The flush took 365 ms, 10 ms longer than the previous short run. The short answer synthesized at 1.95×. Idle workers measured 27.6 GiB and their sampled peak was 30.3 GiB.
+The Phase 4 short replay matched 26/26 official detector decisions. It completed two memory jobs and answered “Fifty-six” after an interruption. Median detector time was 39.5 ms and p95 was 43 ms. The flush took 365 ms, 10 ms longer than the previous short run. The short answer synthesized at 1.95×. Idle workers measured 27.6 GiB and their sampled peak was 30.3 GiB.
 
 ### Sustained replay
 
-The [final 900-second replay](soak.json) completed all 58 memory jobs with zero failures and none pending after disconnect. The isolated test server shut down and the temporary database was discarded. Both runs used the same synthetic conversation schedule. These are single runs and do not isolate every cause of timing changes.
+The Phase 4 900-second replay completed all 58 memory jobs with zero failures and none pending after disconnect. The isolated test server shut down and the temporary database was discarded. Both runs used the same synthetic conversation schedule. These are single runs and do not isolate every cause of timing changes.
 
 | Metric | Phase 3.5 | Phase 4 |
 | --- | ---: | ---: |

@@ -9,3 +9,7 @@ __pycache__/
 *.sqlite*
 *.db
 *.db-*
+
+/.cadence-native*
+/apps/macos/build/
+xcuserdata/

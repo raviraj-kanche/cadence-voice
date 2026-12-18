@@ -29,6 +29,24 @@ class ConversationTests(unittest.TestCase):
         for _ in range(17):
             self.tick("<|background_user_speak|>")
 
+    def test_native_preferences_precede_capture(self):
+        for invalid in ({"voice": "../../file"}, {"length": "unbounded"},
+                        {"instructions": "<tag>"}, {"instructions": "a" * 501}):
+            with self.assertRaises(ValueError):
+                self.call.configure(invalid)
+        self.call.configure({"tone": "Direct", "voice": "husky", "length": "Brief"})
+        self.assertEqual(self.call.voice, "husky")
+        self.call.control({"type": "rasp", "voice": "husky", "value": 45})
+        self.assertEqual(self.call.rasp, 45)
+        self.call.pool.queues["thinker"].get_nowait()  # Initial history reset
+        self.call.generate()
+        _, request = self.call.pool.queues["thinker"].get_nowait()
+        self.assertIsNone(request[2]["memory"])
+        self.assertEqual(request[2]["tone"], "Direct")
+        self.call.feed(bytes(10720))
+        with self.assertRaises(ValueError):
+            self.call.configure({"voice": "warm"})
+
     def test_ack_once_and_cooldown(self):
         self.talk()
         key = self.call.key
@@ -73,6 +91,38 @@ class ConversationTests(unittest.TestCase):
         d.overlap = 0
         step.probs = [.93]
         self.assertTrue(d.step(None, True)[0])
+
+    def test_native_story_survives_unconfirmed_overlap(self):
+        c = self.call
+        c.configure({"voice": "warm"})
+        c.committed = c.playing = True
+        key = c.key
+        c.receive("phrase", key, ("Next sentence.", "Next sentence."))
+        self.tick("<|background_user_speak|>", "interrupt")
+        self.tick("<|user_backchannel|>")
+        self.tick("<|background_user_silent|>")
+        self.assertEqual(c.key, key)
+        self.assertTrue(c.playing)
+        self.assertEqual(c.pending, 1)
+        self.tick("<|user_turn_taken|>", "turn_start")
+        self.assertNotEqual(c.key, key)
+        self.assertFalse(c.playing)
+        self.assertEqual(c.pending, 0)
+        self.assertTrue(c.listening_turn)
+
+    def test_stop_still_cancels_native_reply(self):
+        c = self.call
+        c.configure({})
+        c.playing = True
+        key = c.key
+        c.control({"type": "stop"})
+        self.assertFalse(c.playing)
+        self.assertNotEqual(c.key, key)
+
+    def test_browser_overlap_shortcut(self):
+        self.call.playing = True
+        self.tick("<|background_user_speak|>", "interrupt")
+        self.assertFalse(self.call.playing)
 
     def test_delivery(self):
         pairs = list(voiced_phrases(["[gentle] That sounds exhausting. Take your time, I'm listening.",

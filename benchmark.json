@@ -5,15 +5,15 @@
   "atd_matches": 26,
   "fixture_size": 26,
   "detector_median_ms": 39.5,
-  "detector_p95_ms": 43,
+  "detector_p95_ms": 48,
   "max_backlog": 0,
   "voice_speed": [
-    1.95
+    1.92
   ],
   "turn_to_audio_ms": [
-    250,
-    4
+    268,
+    5
   ],
   "peak_worker_footprint_gib": 30.3,
-  "interrupt_to_flush_ms": 365
+  "interrupt_to_flush_ms": 370
 }

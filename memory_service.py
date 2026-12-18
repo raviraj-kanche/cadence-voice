@@ -1,5 +1,6 @@
 """Local memory coordination. The event loop owns call state and invalidation."""
 import asyncio
+import native_access
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
@@ -113,9 +114,8 @@ def routes(app, pool):
 
     @app.post("/memory")
     async def manage(request: Request):
-        host = request.headers.get("host")
-        if (host not in ("localhost:8765", "127.0.0.1:8765")
-                or request.headers.get("origin") != "http://" + host
+        if (not (native_access.browser(request.headers) or
+                 native_access.native(request.headers, getattr(pool, "native_key", None)))
                 or request.headers.get("content-type") != "application/json"):
             raise HTTPException(403)
         if pool.call and pool.call.notes is None:
