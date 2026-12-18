@@ -300,11 +300,23 @@ class Thinker:
             + json.dumps(heard[:500]).replace("<", "").replace(">", ""))
         content = "<|audio_start|>" + "<|audio_pad|>" * len(features) + "<|audio_end|>"
         messages = [dict(role="system", content=prompt), dict(role="user", content=content)]
-        ids = []
-        for token in self._tokens(messages, [features], lambda: False, 130):
-            ids.append(token)
-            yield
-        return self.tokenizer.decode(ids, skip_special_tokens=True)
+        from memory_store import parse_extraction
+        # Reuse features and keep both attempts preemptible by live speech.
+        for attempt, budget in enumerate((192, 320)):
+            ids = []
+            for token in self._tokens(messages, [features], lambda: False, budget):
+                ids.append(token)
+                yield
+            output = self.tokenizer.decode(ids, skip_special_tokens=True)
+            try:
+                parse_extraction(output)
+            except json.JSONDecodeError:
+                if not attempt:
+                    messages[0]["content"] += (
+                        " Return one compact JSON object only. Limit facts to two short entries."
+                        " If uncertain about sensitivity return {\"sensitive\":true}.")
+                    continue
+            return output
 
 
 def next_request(inbox, outbox, engine, detecting, epoch, synthesizing):

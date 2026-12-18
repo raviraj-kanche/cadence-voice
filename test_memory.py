@@ -71,6 +71,13 @@ class Storage(unittest.TestCase):
             self.store.record("A", raw)
         self.assertEqual(self.store.items(), [])
 
+    def test_fenced_extraction_remains_filtered(self):
+        self.store.record("A", "```JSON\n" + output(summary="Ocean discussion") + "\n```")
+        self.store.record("B", "```\n" + output(summary="My password is banana") + "\n```")
+        self.assertEqual([m["text"] for m in self.store.items()], ["Ocean discussion"])
+        with self.assertRaises(json.JSONDecodeError):
+            self.store.record("C", output(summary="Unsafe partial") + " trailing content")
+
     def test_summary_bounds_and_search(self):
         for i in range(9):
             self.store.record(str(i), output(summary="Ocean discussion " + str(i)))
@@ -96,6 +103,24 @@ class Controller(unittest.IsolatedAsyncioTestCase):
 
     def enable(self):
         self.call.notes, self.call.subjects, self.call.memory_id = [], [], "A"
+
+    def test_extraction_retries_only_invalid_json(self):
+        from unittest.mock import Mock, patch
+        from workers import Thinker
+        engine = Thinker.__new__(Thinker)
+        engine.mx = SimpleNamespace(array=np.array, eval=lambda _: None)
+        engine.encoder = lambda x: x
+        engine.tokenizer = Mock()
+        for first, attempts in [('{"sensitive":', 2), ('{"sensitive":true}', 1)]:
+            engine._tokens = Mock(return_value=[1])
+            engine.tokenizer.decode.side_effect = [first, output(summary="Ocean discussion")]
+            with patch.dict("sys.modules", fish_mel=SimpleNamespace(log_mel=lambda x: x)):
+                task = engine.extract(np.ones(2), "", [])
+                with self.assertRaises(StopIteration) as result:
+                    while True:
+                        next(task)
+            self.assertEqual(engine._tokens.call_count, attempts)
+            self.assertEqual(json.loads(result.exception.value)["sensitive"], attempts == 1)
 
     def test_private_and_eager(self):
         c = self.call
@@ -201,6 +226,34 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         self.call.audio = np.ones(10)
         self.call.generate()
         self.assertEqual(len(self.queue.get_nowait()[1]), 2)
+
+    async def test_summary_failure_recovers_without_losing_diagnostics(self):
+        from unittest.mock import patch
+        self.enable()
+        job = (0, "A", self.call.key, False)
+        self.service.pending = 2
+        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+            await self.service.record(job, '{"summary":"sensitive fragment')
+            self.assertIn("summarized", self.service.warning)
+            self.assertEqual(self.service.last_failure, "record/JSONDecodeError")
+            self.assertFalse(await self.service.db.run("items"))
+            self.service.recovered("list")
+            self.assertTrue(self.service.warning)
+            await self.service.record(job, output(summary="Ocean discussion"))
+        self.assertFalse(self.service.warning)
+        self.assertEqual(self.service.failures, 1)
+        self.assertEqual(self.service.saved, 1)
+        self.assertEqual(self.service.pending, 0)
+        self.assertEqual((await self.service.db.run("items"))[0]["text"], "Ocean discussion")
+
+    def test_unrelated_success_does_not_hide_failure(self):
+        self.service.warn("lookup", OSError("private detail"))
+        self.service.warn("record", ValueError("private detail"))
+        self.service.recovered("record")
+        self.assertIn("search failed", self.service.warning)
+        self.assertNotIn("private detail", self.service.last_failure)
+        self.service.recovered("lookup")
+        self.assertFalse(self.service.warning)
 
 
 if __name__ == "__main__":

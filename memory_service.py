@@ -1,5 +1,6 @@
 """Local memory coordination. The event loop owns call state and invalidation."""
 import asyncio
+import json
 import native_access
 from uuid import uuid4
 
@@ -16,25 +17,46 @@ class Service:
         self.pending = 0
         self.saved = 0
         self.failures = 0
-        self.warning = ""
+        self._warnings = {}
+        self.last_failure = ""
         self.tasks = set()
+
+    @property
+    def warning(self):
+        return next(reversed(self._warnings.values()), "")
 
     def spawn(self, coroutine):
         task = asyncio.create_task(coroutine)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    def warn(self):
+    def warn(self, operation, error):
+        # Keep diagnostics free of model output, personal notes and SQL values.
         self.failures += 1
-        self.warning = WARNING
+        self.last_failure = f"{operation}/{type(error).__name__}"
+        message = {
+            "open": "Saved memory is unavailable for this call. Try a new call.",
+            "record": "One turn could not be saved. Check Memory for missing details.",
+            "lookup": "Memory search failed. Please try again.",
+            "forget": "A memory could not be removed. Check Memory before retrying.",
+            "list": "Could not load memories. Refresh the Memory tab.",
+        }.get(operation, "Memory change failed. Check the Memory tab.")
+        if operation == "record" and isinstance(error, json.JSONDecodeError):
+            message = "One turn could not be summarized. Check Memory for missing details."
+        self._warnings.pop(operation, None)
+        self._warnings[operation] = message
+
+    def recovered(self, operation):
+        self._warnings.pop(operation, None)
 
     async def open(self, call):
         call.memory_id = uuid4().hex
         try:
             async with self.db.lock:
                 call.notes, call.subjects = await self.db.run("open")
-        except Exception:
-            self.warn()
+            self.recovered("open")
+        except Exception as exc:
+            self.warn("open", exc)
 
     def submit(self, call):
         if call.notes is None or call.audio is None or not call.committed:
@@ -61,12 +83,13 @@ class Service:
                 notes, subjects = await self.db.run("record", session, output, lookup, epoch=epoch)
             if epoch != self.db.epoch:
                 return
+            self.recovered("record")
             self.saved += 1
             call = self.pool.call
             if call and session == call.memory_id and notes:
                 call.notes, call.subjects = notes, subjects
-        except Exception:
-            self.warn()
+        except Exception as exc:
+            self.warn("record", exc)
         finally:
             self.pending -= 1
 
@@ -90,18 +113,20 @@ class Service:
             if action == "FORGET":
                 async with self.db.lock:
                     removed = await self.db.run("forget", query, epoch=epoch)
+                    self.recovered("forget")
                     if removed:
                         self.invalidate()
                 result = ("I've forgotten that detail." if removed else
                           "I couldn't identify just one memory. Please check the Memory panel.")
             else:
                 notes = await self.db.run("recall", query, epoch=epoch)
+                self.recovered("lookup")
                 if call.key == key and epoch == self.db.epoch:
                     call.notes = notes
                     call.generate(searched=True)
                 return
-        except Exception:
-            self.warn()
+        except Exception as exc:
+            self.warn(action.lower(), exc)
             result = "I couldn't access my memory right now."
         if call.key == key:
             from workers import voiced_phrases
@@ -120,6 +145,7 @@ def routes(app, pool):
             raise HTTPException(403)
         if pool.call and pool.call.notes is None:
             raise HTTPException(409, "Memory unavailable during private calls")
+        action = "list"
         try:
             body = await request.json()
             action = body["action"]
@@ -131,12 +157,15 @@ def routes(app, pool):
                 async with service.db.lock:
                     await service.db.run("change", action, body.get("id"), body.get("text", ""))
                     service.invalidate()
+                service.recovered(action)
+            action = "list"
             items = await service.db.run("items")
+            service.recovered(action)
             return JSONResponse(items, headers={"Cache-Control": "no-store"})
         except HTTPException:
             raise
         except (ValueError, KeyError, TypeError):
             raise HTTPException(400, "Check the entry. Sensitive or invalid text is blocked.")
-        except Exception:
-            service.warn()
+        except Exception as exc:
+            service.warn(action, exc)
             raise HTTPException(503, WARNING)

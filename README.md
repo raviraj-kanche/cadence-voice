@@ -33,7 +33,7 @@ The default reference is [warm.wav](voices/warm.wav). Change the voice, rasp, li
 
 Change the global shortcut in Settings if another app uses it. If macOS requests approval for launch at login, open **System Settings → General → Login Items**. Sleep or a device configuration change ends the audio session. Start a new call once the devices are ready.
 
-**Models → Unload All** stops the server and all three workers. **Restart Engine** applies the selected detector. Quit stops an app-launched engine and leaves an independently started server running. To avoid loading the models at launch, turn off auto-load in Settings.
+**Models → Unload All** stops the server and all three workers. **Restart Engine** applies the selected detector. **Quit Cadence (⌘Q)** ends the native call and unloads all models, including when the server was started from Terminal. **Close Window (⌘W)** leaves Cadence and the models running. If another client is on a call, Cadence asks before quitting without confirmed shutdown. End the browser call and retry to unload everything. To avoid loading the models at launch, turn off auto-load in Settings.
 
 ### Native checks and rollback
 
@@ -116,7 +116,7 @@ The existing Thinker analyzes confirmed caller turns in the background, using on
 
 SQLite stores text, timestamps, topic labels and embeddings in `~/Library/Application Support/Cadence/memory.sqlite3`. The directory and database have owner-only permissions. The database is not separately encrypted. Anyone using this Mac account can access the app. Cadence does not intentionally persist recordings, audio features or full transcripts. The model and pattern filters try to exclude secrets and sensitive topics but cannot guarantee detection. Use **Private call** for sensitive conversations.
 
-The browser requests `/call?memory=on` or `/call?memory=private`. Clients omitting the setting default to private. The same-origin Memory panel uses `POST /memory`. The `/status` endpoint reports queue counts and warnings without saved content. If memory cannot load, calls continue without personalization.
+The browser requests `/call?memory=on` or `/call?memory=private`. Clients omitting the setting default to private. The same-origin Memory panel uses `POST /memory`. The `/status` endpoint reports queue counts and warnings without saved content. If the Thinker returns malformed JSON, Cadence retries summarization once. A warning clears when the affected operation succeeds. The cumulative `memory_failures` count and `last_memory_failure` operation and exception type remain available until restart. Check Memory for anything missing from a failed turn. If memory cannot load, calls continue without personalization.
 
 ## Turn detector backends
 

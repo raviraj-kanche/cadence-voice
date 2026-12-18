@@ -93,9 +93,9 @@ final class Engine {
     var transition = ""
     var pressure = "Normal"
     private(set) var process: Process?
-    private var started = false
+    private(set) var quitting = false
     private let pressureSource = DispatchSource.makeMemoryPressureSource(eventMask: [.normal,.warning,.critical], queue: .main)
-    var ready: Bool { snapshot?.loaded == true && transition.isEmpty }
+    var ready: Bool { !quitting && snapshot?.loaded == true && transition.isEmpty }
     var label: String {
         if !transition.isEmpty { return transition }
         guard let s = snapshot else { return problem.isEmpty ? "Engine off" : "Unavailable" }
@@ -129,7 +129,7 @@ final class Engine {
     }
 
     func load(_ backend: String) {
-        guard transition.isEmpty, snapshot == nil, process?.isRunning != true else { return }
+        guard !quitting, transition.isEmpty, snapshot == nil, process?.isRunning != true else { return }
         let script = api.root.appendingPathComponent("start.sh")
         guard FileManager.default.isExecutableFile(atPath: script.path) else {
             problem = "Project missing. Rebuild the app from your Cadence folder."
@@ -157,29 +157,57 @@ final class Engine {
         } catch { problem = error.localizedDescription }
     }
 
-    func stop(restart backend: String? = nil) async {
-        guard transition.isEmpty, snapshot?.busy == false else { return }
-        transition = "Unloading…"
-        do {
-            _ = try await api.post("/native/unload", body: Data("{}".utf8))
-            for _ in 0..<60 {
-                try await Task.sleep(for: .milliseconds(400))
-                if (try? await api.status()) == nil, process?.isRunning != true,
-                   !FileManager.default.fileExists(atPath: api.root.appendingPathComponent(".cadence-native").path) {
-                    snapshot = nil
-                    process = nil
-                    problem = ""
-                    transition = ""
-                    if let backend { load(backend) }
-                    return
-                }
+    private func unload() async throws {
+        _ = try await api.post("/native/unload", body: Data("{}".utf8))
+        // The server removes the key after draining memory jobs and closing workers.
+        let key = api.root.appendingPathComponent(".cadence-native")
+        for _ in 0..<120 {
+            try await Task.sleep(for: .milliseconds(200))
+            if process?.isRunning != true && !FileManager.default.fileExists(atPath: key.path) {
+                snapshot = nil
+                process = nil
+                problem = ""
+                return
             }
-            throw Failure("Engine is still shutting down. Check Models.")
-        } catch { problem = error.localizedDescription }
-        transition = ""
+        }
+        throw Failure("Engine is still shutting down. Check Models.")
     }
 
-    func quit() {
-        if let process, process.isRunning { process.terminate() }
+    func stop(restart backend: String? = nil) async {
+        guard !quitting, transition.isEmpty, snapshot?.busy == false else { return }
+        transition = "Unloading…"
+        do {
+            try await unload()
+            transition = ""
+            if let backend { load(backend) }
+        } catch {
+            problem = error.localizedDescription
+            transition = ""
+        }
     }
+
+    func quit() async throws {
+        quitting = true
+        // Let an existing unload finish. load() suppresses a pending restart.
+        while !transition.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        transition = "Unloading…"
+        defer { transition = "" }
+        for _ in 0..<40 {
+            do {
+                let state = try await api.status()
+                if !state.busy {
+                    try await unload()
+                    return
+                }
+                // The native WebSocket may still be closing after End Call.
+            } catch let error as URLError where error.code == .cannotConnectToHost {
+                // A server launched by the app may still be starting.
+                if process?.isRunning != true { return }
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        throw Failure("The engine is starting or another call is still active. End any browser call and try again.")
+    }
+
+    func cancelQuit() { quitting = false }
 }

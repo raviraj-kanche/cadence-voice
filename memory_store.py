@@ -25,6 +25,13 @@ BLOCK = re.compile(
     re.I)
 
 
+def parse_extraction(output):
+    """Accept a single JSON document, optionally wrapped in a Markdown fence."""
+    text = output.strip()
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.I | re.S)
+    return json.loads(fence[1] if fence else text)
+
+
 def clean(value, limit=300):
     if not isinstance(value, str):
         raise ValueError("Expected text")
@@ -132,7 +139,7 @@ class Store:
         return True
 
     def record(self, session, output, lookup=False):
-        data = json.loads(output.strip().removeprefix("```json").removesuffix("```"))
+        data = parse_extraction(output)
         if not isinstance(data, dict) or data.get("sensitive") is not False:
             return []
         if BLOCK.search(json.dumps(data, ensure_ascii=False)):

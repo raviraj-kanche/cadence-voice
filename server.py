@@ -107,6 +107,7 @@ class Pool:
             self.failure = "Worker memory reached 72 GiB. Models unloaded. Restart the server."
         return dict(service="cadence", protocol=5, busy=self.call is not None, test_memory=self.testing,
                     memory_warning=self.memory.warning if self.memory else "",
+                    last_memory_failure=self.memory.last_failure if self.memory else "",
                     jobs_pending=self.memory.pending if self.memory else 0,
                     jobs_processed=self.memory.saved if self.memory else 0,
                     memory_failures=self.memory.failures if self.memory else 0,

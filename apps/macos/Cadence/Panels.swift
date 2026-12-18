@@ -152,7 +152,7 @@ struct Models: View {
                     Button("Unload All") { restart = false; confirm = true }.disabled(state == nil)
                     Button("Restart Engine") { restart = true; confirm = true }.disabled(state == nil)
                 }.disabled(session.occupied || state?.busy == true || !engine.transition.isEmpty)
-                if state != nil { Text(engine.process == nil ? "Connected to an external server. Quitting leaves it running." : "Cadence started this engine. Quitting will unload it.").font(.caption) }
+                if state != nil { Text("Quit Cadence (⌘Q) to unload all models. Closing the window keeps them running.").font(.caption) }
             }
         }.formStyle(.grouped)
             .alert(restart ? "Restart the local engine?" : "Unload all models?",isPresented:$confirm) {

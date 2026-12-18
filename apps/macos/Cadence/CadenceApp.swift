@@ -96,10 +96,32 @@ final class Desktop: NSObject, NSApplicationDelegate {
 final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) { Desktop.shared.launch() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) {
+    private var terminating = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating else { return .terminateLater }
+        terminating = true
         let session = Desktop.shared.session
         if session.occupied { session.end() }
-        session.engine.quit()
+        Task { @MainActor in
+            do {
+                try await session.engine.quit()
+                sender.reply(toApplicationShouldTerminate: true)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Cadence could not confirm model shutdown"
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: "Stay Open")
+                alert.addButton(withTitle: "Quit Anyway")
+                let leave = alert.runModal() == .alertSecondButtonReturn
+                if !leave {
+                    session.engine.cancelQuit()
+                    terminating = false
+                }
+                sender.reply(toApplicationShouldTerminate: leave)
+            }
+        }
+        return .terminateLater
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         Desktop.shared.main?()
