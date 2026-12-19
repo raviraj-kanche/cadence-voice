@@ -12,6 +12,15 @@ struct SessionCheck {
         precondition(state.saveLabel == "Saving…")
         state.jobs_pending = 0
         precondition(state.saveLabel == "Saved · fact")
+        let fixture = #"""
+        [{"id":-1,"kind":"pending","category":"identity","text":"Jo","updated":"","created":"","current":"Kai"},
+         {"id":-2,"kind":"pending","category":"plan","text":"Trip","created":"","updated":""},
+         {"id":1,"kind":"fact","category":"preference","text":"Coffee","created":"","updated":"",
+          "importance":0.9,"mentions":3,"confirmed":1,"pinned":1}]
+        """#
+        let rows = try JSONDecoder().decode([Note].self, from: Data(fixture.utf8))
+        precondition(rows.map(\.section) == ["Identity", "Needs Review", "Saved"])
+        precondition(rows[0].current == "Kai" && rows[2].detail.contains("3 calls"))
         let model = Session()
         model.notes = [Note(id: 1, kind: "summary", text: "Example", created: "", updated: "")]
         model.history = ["Last response"]

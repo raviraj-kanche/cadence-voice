@@ -74,7 +74,7 @@ class Service:
         # Never recycle retrieved assistant answers as source material.
         lookup = call.command is not None
         job = (self.db.epoch, call.memory_id, call.key, lookup)
-        request = dict(pcm=call.audio, heard="" if lookup else call.heard, subjects=call.subjects)
+        request = dict(pcm=call.audio, subjects=call.subjects)
         self.pool.queues["thinker"].put((job, request))
         call.audio = None
         self.pending += 1
@@ -90,7 +90,7 @@ class Service:
                 raise ValueError("Extraction interrupted")
             async with self.db.lock:
                 result = await self.db.run("record", session, output, lookup, epoch=epoch)
-                if result is None or not (result.facts or result.summary):
+                if result is None or not (result.facts or result.summary or result.pending or result.reinforced):
                     self.skipped += 1
                     self.last_result = "Skipped"
                     return
@@ -102,6 +102,10 @@ class Service:
                 elif result.summary:
                     detail += " and summary"
                 self.last_result = "Saved · " + detail + (" · some details skipped" if result.rejected else "")
+                if result.pending:
+                    self.last_result = ("Saved · " if result.facts else "") + "Needs review"
+                elif result.reinforced and not result.facts:
+                    self.last_result = "Reinforced"
                 # A new normal call may have opened before the prior write
                 # finished. Refresh it too, but never touch private calls.
                 call = self.pool.call
@@ -180,7 +184,7 @@ def routes(app, pool):
                 service.recovered(action)
                 return JSONResponse(pairs, headers={"Cache-Control": "no-store"})
             if action != "list":
-                if action not in ("edit", "delete", "erase", "keep", "dismiss", "merge"):
+                if action not in ("edit", "delete", "erase", "confirm", "dismiss_candidate", "pin", "unpin", "keep", "dismiss", "merge"):
                     raise ValueError
                 if pool.call:
                     raise HTTPException(409, "End the call before changing saved memories")
@@ -195,7 +199,7 @@ def routes(app, pool):
                         service.invalidate()
                 service.recovered(action)
             action = "list"
-            items = await service.db.run("items")
+            items = await service.db.run("items", True)
             service.recovered(action)
             return JSONResponse(items, headers={"Cache-Control": "no-store"})
         except HTTPException:

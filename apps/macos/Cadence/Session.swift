@@ -129,7 +129,7 @@ final class Session {
             let data = try await engine.api.post("/memory", body: body)
             guard !privateCall, memoryRequest == request else { return }
             notes = try JSONDecoder().decode([Note].self, from: data)
-            if ["edit","delete","erase","merge"].contains(action) { history = [] }
+            if ["edit","delete","erase","merge","confirm","dismiss_candidate"].contains(action) { history = [] }
             suggestions = []
             guard prefs.suggestions, page == .memory, !occupied else { return }
             let review = try await engine.api.post("/memory", body: Data(#"{"action":"review"}"#.utf8))

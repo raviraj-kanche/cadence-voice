@@ -2,9 +2,23 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
+## Phase 6.3 memory policy · December 19, 2026
+
+The [30-minute replay](soak.json) used disposable memory, synthetic speech and simulated playback. All 5,624 frames returned detector ticks. The run produced 116 replies with 21 interruptions, no scheduling gaps, no queued detector frames, no playback underruns and no failures in 116 memory jobs.
+
+| Metric | Observed | Goal |
+|---|---:|---:|
+| Idle workers | 27.6 GiB | <29 GiB |
+| Peak workers | 31.6 GiB | <34 GiB |
+| Median detection (p95 98 ms) | **57 ms** | <50 ms |
+| Median confirmation to simulated playback (p95 181 ms) | 2 ms | <250 ms |
+| Median synthesis | **2.10×** | ≥2.20× |
+
+Two performance targets remain open. The Mac reported battery power after the run. This does not establish the cause of the difference. Confirmation-to-playback timing excludes the wait for turn confirmation and physical speaker latency. Voice regressions on separate temporary databases covered restart, an unchanged mention count after lookup, private calls, correction review, forgetting, older preferences and early hangup.
+
 ## Phase 6 latency update · December 18, 2026
 
-The [repeat replay](soak.json) used the same five synthetic questions and 30-minute schedule, temporary memory, Natural pauses, Expressive delivery and the Warm reference. All 5,624 frames returned results. There were 116 replies, 23 interruptions, 116 memory jobs, zero memory failures, zero scheduling gaps and zero simulated playback underruns. Context reached 12 exchanges and 99 replies reported a rolling brief.
+The December 18 repeat replay used the same five synthetic questions and 30-minute schedule, temporary memory, Natural pauses, Expressive delivery and the Warm reference. All 5,624 frames returned results. There were 116 replies, 23 interruptions, 116 memory jobs, zero memory failures, zero scheduling gaps and zero simulated playback underruns. Context reached 12 exchanges and 99 replies reported a rolling brief.
 
 | Metric | Initial Phase 6 | Updated |
 |---|---:|---:|

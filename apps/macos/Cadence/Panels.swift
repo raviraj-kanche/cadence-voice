@@ -39,11 +39,11 @@ struct Compact: View {
 
 struct MemoryView: View {
     @Bindable var session: Session
-    @State private var filter = "All"
+    @State private var filter = "Saved"
     @State private var draft = ""
     var filtered: [Note] {
         session.notes.filter { note in
-            (filter == "All" || (filter == "Facts") == (note.kind == "fact")) &&
+            filter == note.section &&
                 (session.search.isEmpty || note.text.localizedCaseInsensitiveContains(session.search))
         }
     }
@@ -55,25 +55,40 @@ struct MemoryView: View {
                 HStack {
                     TextField("Search memory",text:$session.search).textFieldStyle(.roundedBorder)
                     Picker("Kind",selection:$filter) {
-                        ForEach(["All","Facts","Summaries"],id:\.self) { Text($0) }
-                    }.labelsHidden().pickerStyle(.segmented).frame(width:225)
+                        ForEach(["Saved","Needs Review","Identity"],id:\.self) { Text($0) }
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:305)
                     Button { Task { await session.memory() } } label: { Image(systemName:"arrow.clockwise") }.help("Refresh memory")
                 }
-                if session.prefs.suggestions && !session.suggestions.isEmpty && !session.occupied {
+                if filter == "Saved" && session.prefs.suggestions && !session.suggestions.isEmpty && !session.occupied {
                     SuggestionStrip(session: session)
+                }
+                if filter == "Identity" {
+                    Text("Confirm a name before Cadence can use it. Confirming a replacement removes the previous name.")
+                        .foregroundStyle(.secondary)
                 }
                 List(filtered) { note in
                     VStack(alignment:.leading,spacing:8) {
-                        HStack {
-                            Label(note.kind == "fact" ? "Fact" : "Call summary",systemImage:note.kind == "fact" ? "pin" : "clock")
-                            Text(note.date).help("Created \(note.created)\nUpdated \(note.updated)")
-                            Spacer()
-                            Button { draft = note.text; session.editing = note } label: { Image(systemName:"pencil") }
-                                .disabled(session.occupied).help("Edit note")
-                            Button(role:.destructive) { session.pendingDelete = note } label: { Image(systemName:"trash") }
-                                .disabled(session.occupied).help("Delete note")
-                        }.font(.caption).foregroundStyle(.secondary).buttonStyle(.borderless)
+                        Label((note.category ?? note.kind).capitalized,systemImage:note.pinned == 1 ? "pin.fill" : "note.text")
+                        Text(note.detail).font(.caption).foregroundStyle(.secondary)
+                        if let current = note.current { Text("Current · \(current)").foregroundStyle(.secondary) }
                         Text(verbatim:note.text).textSelection(.enabled)
+                        HStack {
+                            if note.pending {
+                                Button("Confirm") { Task { await session.memory("confirm",id:note.id) } }
+                                Button("Dismiss") { Task { await session.memory("dismiss_candidate",id:note.id) } }
+                            } else {
+                                if note.archived != 1 && note.category != "identity" {
+                                    Button(note.pinned == 1 ? "Unpin" : "Pin") {
+                                        Task { await session.memory(note.pinned == 1 ? "unpin" : "pin",id:note.id) }
+                                    }
+                                }
+                                Button("Delete",role:.destructive) { session.pendingDelete = note }
+                            }
+                            Button(note.pending ? "Edit and Confirm" : "Edit") {
+                                draft = note.text
+                                session.editing = note
+                            }
+                        }.disabled(session.occupied).buttonStyle(.borderless)
                     }.padding(.vertical,9)
                 }.scrollContentBackground(.hidden)
                     .overlay { if filtered.isEmpty { ContentUnavailableView("No matching memories",systemImage:"tray") } }
@@ -94,10 +109,10 @@ struct MemoryView: View {
                         HStack {
                             Spacer()
                             Button("Cancel") { session.editing = nil }.keyboardShortcut(.cancelAction)
-                            Button("Save") {
+                            Button(item.pending || item.category == "identity" ? "Confirm" : "Save") {
                                 session.editing = nil
-                                Task { await session.memory("edit",id:item.id,text:draft) }
-                            }.disabled(draft.isEmpty || draft.count>480).keyboardShortcut(.defaultAction)
+                                Task { await session.memory(item.pending ? "confirm" : "edit",id:item.id,text:draft) }
+                            }.disabled(draft.isEmpty || draft.count > (item.category == "identity" ? 180 : 480)).keyboardShortcut(.defaultAction)
                         }
                     }.padding()
                 }

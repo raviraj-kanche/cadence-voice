@@ -21,10 +21,21 @@ struct Snapshot: Decodable, Sendable {
 struct Note: Codable, Identifiable, Sendable {
     var id: Int
     var kind, text, created, updated: String
+    var category, current, lastMentioned: String?
+    var importance: Double?
+    var confirmed, mentions, pinned, archived: Int?
+    var pending: Bool { kind == "pending" }
+    var section: String { category == "identity" ? "Identity" : pending ? "Needs Review" : "Saved" }
+    var detail: String {
+        let status = archived == 1 ? "Search only" : pending ? "Needs review" : confirmed == 1 ? "Confirmed" : "Automatic"
+        let score = (importance ?? 0).formatted(.percent.precision(.fractionLength(0)))
+        let count = mentions.map { " · \($0) calls" } ?? ""
+        return "\(status) · \(score) importance\(count) · \(date)"
+    }
     var date: String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: updated)?.formatted(date: .abbreviated, time: .shortened) ?? String(updated.prefix(10))
+        return formatter.date(from: lastMentioned ?? updated)?.formatted(date: .abbreviated, time: .shortened) ?? String(updated.prefix(10))
     }
 }
 

@@ -100,7 +100,7 @@ say -v '?' | grep Samantha
 
 ## Local memory
 
-Normal browser calls automatically save useful personal facts and short call summaries for one person on this Mac. If you already installed Phase 3.5, get the new [MiniLM 4-bit checkpoint](https://huggingface.co/mlx-community/all-MiniLM-L6-v2-4bit) once, then restart the server.
+Normal Mac and browser calls automatically save durable facts, preferences, plans and meaningful short summaries for one person on this Mac. If you already installed Phase 3.5, get the new [MiniLM 4-bit checkpoint](https://huggingface.co/mlx-community/all-MiniLM-L6-v2-4bit) once, then restart the server.
 
 ```bash
 hf download mlx-community/all-MiniLM-L6-v2-4bit --revision 128ca2da88d925829a17fb5ddfdc86b42eb58fb2 --exclude '*.py' --local-dir models/memory
@@ -108,13 +108,20 @@ hf download mlx-community/all-MiniLM-L6-v2-4bit --revision 128ca2da88d925829a17f
 ```
 
 - **Try it.** Say “Remember that I prefer black coffee.” End the call, wait for **Saving…** to finish and check **Memory**. Start another call and ask “How do I like my coffee?”
-- **Your name.** Say “My name is Jo.” In normal calls Cadence reserves one of the five note slots for your name, even after other topics move it down the list. Direct name lookups skip similarity search. To correct spelling, edit the name fact in **Memory**. Voice changes require the Thinker to recognize an explicit correction. Private calls skip the saved name.
-- **Manage details.** Search by text or filter by type. End the call to edit, delete a record or delete everything. “Forget my coffee preference” can remove one matching fact by voice. Use the panel for ambiguous requests. Review saved details after corrections. A spoken acknowledgment alone does not guarantee a write.
+- **Identity.** After a normal call, open **Memory → Identity**. Existing and newly detected caller names require **Confirm** or **Edit and Confirm** before use. Dismiss incorrect names. Only a confirmed name gets a reserved slot in the five-note context. A proposed replacement leaves the previous name in place until approval. Delete the previous name to stop using it immediately.
+- **Needs Review.** Check uncertain details and proposed corrections alongside the current value. Confirm, edit and confirm, or dismiss them. Pending items stay outside automatic recall, similarity search and call summaries. A high-confidence explicit correction can replace an automatic fact when the old topic matches. Changes to manually confirmed facts require review.
+- **Saved.** Search within each section. End the call before pinning, editing or deleting notes. “Forget my coffee preference” can remove one matching fact by voice. Deleting a fact also clears its pending changes. Search-only records are retained for manual inspection. A spoken acknowledgment alone does not guarantee a write.
 - **Review Suggestions.** In the Mac app, open **Memory** after a call. MiniLM flags related facts with different wording at cosine similarity of 0.88 or higher. **Keep Both** and **Dismiss** hide the pair until a fact changes. **Merge and Edit** lets you check the wording before you confirm replacement. Exact duplicates with the same normalized subject and text consolidate automatically. Separate call summaries stay separate.
 - **Private call.** Select before starting. Cadence skips reading and writing saved notes, hides the panel and clears displayed replies at hangup. Extended context keeps up to twelve recent exchanges and a temporary brief during the call. Turn it off for up to five exchanges. Earlier normal calls can finish saving independently.
 - **Clear conversation** resets the live conversation only. Saved memories persist until edited or deleted. Deleting a fact removes its stored vector and invalidates outstanding extraction jobs. Review any separate summaries or manually entered notes that mention the same detail.
 
-### Phase 6.1 save results
+### Phase 6.3 memory priority
+
+The local Thinker classifies caller turns in the background. It skips greetings, small talk, temporary moods and sensitive details. Confidence and importance are model estimates. A confidence below 80% sends a proposed fact for review. The ranking combines 40% importance, 25% distinct calls mentioning the same fact (capped at five), 20% recency and 15% confidence. Looking up a fact does not reinforce it. Older records start at zero counted mentions, using the previous update time as a fallback date.
+
+Recency halves every 180 days for facts and preferences, 30 days for plans and 14 days for summaries. Age never deletes a note. Pins take priority at startup. Direct searches favor matching topics, then use MiniLM similarity and priority. Call summaries are limited to meaningful discussions without extracted facts to avoid copying correctable values.
+
+### Save results
 
 Both clients show the most recent background result outside private mode. In the Mac app, **Models → Memory since launch** counts completed jobs, saved jobs, skipped jobs and failures. A job can save several facts. A spoken acknowledgment can come before memory processing finishes.
 
@@ -122,6 +129,8 @@ Both clients show the most recent background result outside private mode. In the
 |---|---|
 | Saving… | Confirmed speech is waiting for extraction or a database write. |
 | Saved | Cadence checked the written text and embedding presence inside the SQLite transaction and the commit succeeded. The label distinguishes facts from a summary. |
+| Needs review | A proposed change is waiting in Needs Review or Identity. |
+| Reinforced | A different call restated an existing fact. |
 | Skipped | Nothing changed. This includes duplicate values, private or sensitive content filtered from a normal call, and turns without useful details. |
 | Failed | Cadence could not complete an operation. Check the warning and saved details. |
 
@@ -129,11 +138,11 @@ A malformed individual fact can be skipped while other valid facts save. Sensiti
 
 Ending a normal call lets Fish finish processing received frames and confirm a final pause using silence. It cannot recover unsent audio or guarantee that a fragment is recognized. Private calls bypass saving. Normal Mac shutdown waits for pending saves. A stalled save blocks unloading and surfaces an error after the wait. Force-quitting can still lose work. Close the call and wait for pending writes before editing saved memories.
 
-The existing Thinker analyzes confirmed caller turns in the background, using only acknowledged assistant phrases for the gist. Short summaries combine recent topics from the same call. Turns containing durable facts receive a generic summary to avoid copying values. A small MLX text encoder ranks saved notes by similarity. At most five notes are inserted into a reply. Direct recall questions can trigger an additional search before speaking. Extraction yields to turn detection, speech synthesis and live requests. Busy sessions, abrupt shutdowns and imperfect recognition can cause missed or incorrect notes.
+The existing Thinker analyzes confirmed caller turns in the background, without feeding assistant replies to the extractor. Short summaries combine recent topics from the same call. A small MLX text encoder ranks saved notes by similarity. At most five notes are inserted into a reply. Direct recall questions can trigger an additional search before speaking. Extraction yields to turn detection, speech synthesis and live requests. Busy sessions, abrupt shutdowns and imperfect recognition can cause missed or incorrect notes.
 
 SQLite stores text, timestamps, topic labels and embeddings in `~/Library/Application Support/Cadence/memory.sqlite3`. The directory and database have owner-only permissions. The database is not separately encrypted. Anyone using this Mac account can access the app. Cadence does not intentionally persist recordings, audio features or full transcripts. The model and pattern filters try to exclude secrets and sensitive topics but cannot guarantee detection. Use **Private call** for sensitive conversations.
 
-On first opening a pre-Phase 6 database, Cadence verifies an owner-only backup named `pre-phase-6-*.sqlite3` in the same directory before migration. The backup is outside live recall. It retains old details even after you delete them from the app. Remove it separately once you no longer need rollback.
+On upgrade from schema 6, Cadence verifies an owner-only backup named `pre-phase-6.3-*.sqlite3` (older schemas use `pre-phase-6-*.sqlite3`) in the same directory before migration. The backup is outside live recall. It retains old details even after you delete them from the app. Remove it separately once you no longer need rollback.
 
 The browser requests `/call?memory=on` or `/call?memory=private`. Clients omitting the setting default to private. The same-origin Memory panel uses `POST /memory`. The `/status` endpoint reports queue counts and warnings without saved content. If the Thinker returns malformed JSON, Cadence retries summarization once. A warning clears when the affected operation succeeds. The cumulative `memory_failures` count and `last_memory_failure` operation and exception type remain available until restart. Check Memory for anything missing from a failed turn. If memory cannot load, calls continue without personalization.
 
@@ -200,6 +209,8 @@ The server allows one listening sound per open turn with about 30 seconds betwee
 
 ## Performance on Apple Silicon
 
+The [Phase 6.3 replay](BENCHMARK.md) completed 116 replies without memory failures or playback underruns. The median confirmed-turn delay to simulated playback was 2 ms. Median detection (57 ms) and synthesis (2.1×) missed the 50 ms and 2.2× targets.
+
 The [Phase 6 latency replay](BENCHMARK.md) ran for 30 minutes with 116 replies, 23 interruptions, no playback underruns and zero memory failures. The median delay from turn confirmation to simulated playback dropped from 593 ms to **2 ms** (95th percentile 237 ms). Cadence often has audio buffered by confirmation. These figures exclude turn detection and speaker output latency. Worker memory peaked at 31.4 GiB. Median detection was 40 ms and synthesis ran at 2.20× real time.
 
 For an existing Phase 6 checkout, run `python3 patch_speech.py` once and restart the engine to apply the smaller opening packets. Fresh installs include this step.
@@ -213,7 +224,8 @@ In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three wo
 | Check | How to run | Output |
 | --- | --- | --- |
 | Microphone test | Run `node test_mic.cjs` with Node.js installed. | Checks the 80 ms trigger, release, noise bursts, and microphone frame sizes. |
-| Conversation tests | Run `.venv/bin/python -m unittest test_conversation test_memory test_native` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
+| Browser memory controls | Run `node test_memory_ui.cjs`. | Checks review, identity, pinning and call locks with a simulated DOM. |
+| Conversation tests | Run `.venv/bin/python -m unittest discover` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
 | Native story continuation | With the normal server ready and idle, run `.venv/bin/python apps/macos/Tests/story.py`. | Uses private mode, synthetic speech and simulated playback to interrupt a story and check that the reply continues. |
 | Native integration | With the server stopped, run `.venv/bin/python apps/macos/Tests/LocalServer.py`. | Starts a disposable server, tests the Swift client, checks busy protection and unloads the models. |
 | Decoder comparison | Run `.venv/bin/python check_decoder.py` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |

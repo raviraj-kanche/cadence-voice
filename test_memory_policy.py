@@ -1,0 +1,108 @@
+"""Policy checks with synthetic memory and no model weights."""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from memory_store import Store, priority
+from test_memory import embed, output
+
+
+class Policy(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name)
+        self.store = Store(self.path, embed)
+        self.addCleanup(lambda: self.store.db.close())
+
+    def restart(self):
+        self.store.db.close()
+        self.store = Store(self.path, embed)
+
+    def test_reinforcement_across_distinct_calls(self):
+        value = output({"coffee": dict(text="Black coffee", category="preference",
+                                       importance=.7, confidence=.95)})
+        for session in ("a", "a", "b", "a"):
+            self.store.record(session, value)
+        self.restart()
+        self.store.record("c", value, lookup=True)
+        self.store.record("b", value)
+        row, = self.store.items()
+        self.assertEqual(row["mentions"], 2)
+        self.assertEqual(row["category"], "preference")
+        self.assertAlmostEqual(priority(row, datetime.fromisoformat(row["lastMentioned"])),
+                               .4*.7 + .25*.4 + .2 + .15*.95)
+
+    def test_priority_age_pin_and_exact_search(self):
+        now = datetime.now(timezone.utc)
+        for category, days in [("plan", 30), ("summary", 14), ("preference", 180), ("fact", 180)]:
+            row = dict(lastMentioned=(now-timedelta(days=days)).isoformat(), category=category,
+                       mentions=0, importance=0, confidence=0)
+            self.assertAlmostEqual(priority(row, now), .1)
+        self.store.record("a", output({"travel":dict(text="Ocean cruise", category="plan")}))
+        first, = self.store.items()
+        with self.store.db:
+            self.store.db.execute("UPDATE memories SET lastMentioned=?", ((now-timedelta(days=360)).isoformat(),))
+        for i in range(7):
+            self.store.record(str(i), output({f"sport {i}":f"Game {i}"}))
+        self.assertNotIn("cruise", str(self.store.recall()))
+        self.assertIn("cruise", self.store.recall("travel")[0])
+        self.store.change("pin", first["id"])
+        self.restart()
+        self.assertIn("cruise", self.store.recall()[0])
+        self.store.change("unpin", first["id"])
+        self.assertNotIn("cruise", str(self.store.recall()))
+
+    def test_uncertain_and_confirmed_correction(self):
+        self.store.record("a", output({"coffee":dict(text="Black coffee", confidence=.4)}, "Black coffee"))
+        self.store.record("b", output({"coffee":"Black coffee"}))
+        self.assertFalse(self.store.recall("coffee") or self.store.subjects() or self.store.suggestions())
+        proposal, = self.store.items(True)
+        self.store.change("confirm", proposal["id"], "Coffee with milk")
+        self.store.record("c", output({"coffee":"Coffee with ice"}, replaces="coffee"))
+        original, proposal = self.store.items(True)
+        self.assertEqual(proposal["current"], original["text"])
+        self.assertNotIn("ice", str(self.store.recall()))
+        self.store.change("delete", original["id"])
+        with self.assertRaises(ValueError):
+            self.store.change("confirm", proposal["id"])
+        self.restart()
+        self.assertFalse(self.store.items(True))
+
+    def test_old_name_and_summary_quarantined(self):
+        with self.store.db as db:
+            db.execute("PRAGMA user_version=6")
+            self.store._put("fact", "name", "Jo")
+            self.store._put("summary", "old", "Discussed travel with Jo")
+        self.restart()
+        backup, = self.path.glob("pre-phase-6.3-*.sqlite3")
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(self.store.open() or self.store.recall("Jo") or self.store.subjects())
+        archived, name = self.store.items(True)
+        self.assertTrue(archived["archived"])
+        self.assertEqual(name["category"], "identity")
+        self.store.change("dismiss_candidate", name["id"])
+        self.store.record("b", output({"nickname":"Kai"}, "Caller name is Kai"))
+        self.assertFalse(self.store.recall())
+        self.store.change("confirm", self.store.items(True)[-1]["id"])
+        self.restart()
+        self.assertEqual(self.store.recall(), ["Caller name: Kai"])
+        self.store.record("c", output({"first name":"Alex"}, rename=True))
+        self.assertTrue(self.store.forget("name"))
+        self.assertEqual(self.store.items(True), [archived])
+
+    def test_transaction_rollback_and_noise(self):
+        for text in ("User opens with a casual greeting", "Feeling tired", "User says hello",
+                     "User asks how they like their coffee", "User introduced themselves as Jo"):
+            self.store.record("a", output(summary=text))
+        self.assertFalse(self.store.items(True))
+        self.store.record("b", output({"name":"Jo"}))
+        row, = self.store.items(True)
+        self.store.db.execute("CREATE TRIGGER fail BEFORE INSERT ON memories BEGIN SELECT RAISE(IGNORE); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.change("confirm", row["id"])
+        self.assertEqual(self.store.items(True), [row])
+        self.store.change("erase", None, "DELETE ALL")
+        self.assertFalse(self.store.items(True))

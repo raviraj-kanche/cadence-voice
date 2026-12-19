@@ -65,10 +65,10 @@ summary small{float:right;font-weight:400}
 <p id="memoryWarning" role="status"></p>
 <details id="memoryPanel">
 <summary>Memory <small>On this Mac</small></summary>
-<p>Review saved details and call summaries. Clearing the conversation leaves these in place. End the call before editing.</p>
+<p>Review saved details and call summaries. Confirm caller names under Identity before use. Clearing the conversation leaves these in place. End the call before editing.</p>
 <nav>
 <input type="search" id="searchNotes" placeholder="Search memory" aria-label="Search memory" autocomplete="off">
-<select id="noteFilter" aria-label="Memory type"><option value="">All memories</option><option value="fact">Facts &amp; preferences</option><option value="summary">Call summaries</option></select>
+<select id="noteFilter" aria-label="Memory type"><option value="saved">Saved Memories</option><option value="pending">Needs Review</option><option value="identity">Identity</option><option value="fact">Facts &amp; preferences</option><option value="summary">Call summaries</option></select>
 <button id="refreshNotes">Refresh</button>
 <button class="danger" id="eraseNotes">Delete all</button>
 </nav>
@@ -95,27 +95,47 @@ function showNotes() {
   const query = $('searchNotes').value.toLowerCase().trim()
   $('eraseNotes').disabled = !!audio || !notes.length
   for (const note of notes) {
-    if ((filter && note.kind !== filter) || !note.text.toLowerCase().includes(query)) continue
+    const pending = note.kind === 'pending'
+    const identity = note.category === 'identity'
+    const section = identity ? 'identity' : pending ? 'pending' : 'saved'
+    if (filter !== section && !(section === 'saved' && filter === note.kind)) continue
+    if (!note.text.toLowerCase().includes(query)) continue
     const row = document.createElement('article')
     const content = document.createElement('div')
     const stamp = document.createElement('small')
-    stamp.textContent = (note.kind === 'fact' ? 'Fact' : 'Call summary') +
-      ' · ' + (note.created === note.updated ? 'Saved ' : 'Updated ') + new Date(note.updated).toLocaleString()
+    const status = pending ? 'Needs review' : note.archived ? 'Search only' : note.confirmed ? 'Confirmed' : 'Automatic'
+    stamp.textContent = [note.category || note.kind, status, Math.round(note.importance*100)+'% importance',
+      pending ? '' : note.mentions+' calls', new Date(note.lastMentioned || note.updated).toLocaleString()].filter(Boolean).join(' · ')
     stamp.title = 'Created ' + new Date(note.created).toLocaleString()
     const text = document.createElement('p')
     text.textContent = note.text
     content.append(stamp,text)
     row.append(content)
-    for (const action of ['Edit','Delete']) {
+    if (note.current) {
+      const existing = document.createElement('p')
+      existing.textContent = 'Current · ' + note.current
+      content.append(existing)
+    }
+    const actions = pending ? ['Confirm','Edit and Confirm','Dismiss'] : ['Edit','Delete']
+    if (!pending && !identity && !note.archived) actions.unshift(note.pinned ? 'Unpin' : 'Pin')
+    for (const action of actions) {
       const button = document.createElement('button')
       button.textContent = action
       button.disabled = !!audio
       if(action === 'Delete') button.className = 'danger'
       button.onclick = () => {
-        if(action === 'Edit') {
-          const value = prompt('Edit saved memory', note.text)
-          if(value?.trim()) manage('edit',note.id,value)
-        } else if(confirm('Permanently delete this saved memory?')) manage('delete',note.id)
+        if (action === 'Delete') {
+          if (confirm('Permanently delete this saved memory and any proposed changes?')) manage('delete',note.id)
+        } else if (action === 'Dismiss') {
+          manage('dismiss_candidate',note.id)
+        } else if (action === 'Pin' || action === 'Unpin') {
+          manage(action.toLowerCase(),note.id)
+        } else {
+          const value = action === 'Confirm' ? note.text : prompt('Edit saved memory', note.text)
+          if (!value?.trim()) return
+          if ((pending || identity) && !confirm('Confirm for future calls? ' + value)) return
+          manage(pending ? 'confirm' : 'edit',note.id,value)
+        }
       }
       row.append(button)
     }

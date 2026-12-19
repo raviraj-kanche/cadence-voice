@@ -186,6 +186,7 @@ def check():
             reply = asyncio.run(call("How do I like my coffee?"))
             assert "black" in reply
             before = manage()
+            assert next(e for e in before if e["kind"] == "fact")["mentions"] == 1
             reply = asyncio.run(call("How do I like my coffee?", private=True))
             assert "black coffee" not in reply and manage() == before
             asyncio.run(call("Remember that my favorite planet is Jupiter.", private=True))
@@ -193,6 +194,10 @@ def check():
             asyncio.run(call("Actually I prefer my coffee with oat milk now."))
             entries = manage()
             print(entries, flush=True)
+            for proposal in entries:
+                if proposal["kind"] == "pending" and "oat" in proposal["text"].lower():
+                    assert "black coffee" in proposal["current"].lower()
+                    entries = manage("confirm", id=proposal["id"])
             assert "oat" in str(entries).lower() and "black coffee" not in str(entries).lower()
             asyncio.run(call("Forget my coffee preference."))
             assert not any(e["kind"] == "fact" and "oat" in e["text"].lower() for e in manage())

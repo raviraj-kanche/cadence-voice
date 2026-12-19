@@ -37,24 +37,31 @@ class Storage(unittest.TestCase):
 
     def test_partial_fact_and_no_op(self):
         result = self.store.record("a", output({"music":"Likes jazz", "bad":"long word "*24}, topic=10))
-        self.assertEqual((result.facts, result.summary, result.rejected), (1, True, 1))
+        self.assertEqual((result.facts, result.summary, result.rejected), (1, False, 1))
         self.assertIn("Likes jazz", str(self.store.items()))
-        before = self.store.items()
         duplicate = self.store.record("b", output({"music":"Likes jazz"}))
         self.assertFalse(duplicate.facts or duplicate.summary)
+        self.assertEqual(duplicate.reinforced, 1)
+        before = self.store.items()
         self.store.record("c", output({"hobby":"Plays chess", "secret":"password"}))
         self.store.record("d", output({"hobby":"Plays chess", "bad":None}).replace("false","true"))
         self.assertEqual(self.store.items(), before)
 
     def test_verification_failure_rolls_back(self):
-        self.store.db.execute("""CREATE TRIGGER ignore_summary BEFORE INSERT ON memories
-            WHEN NEW.kind='summary' BEGIN SELECT RAISE(IGNORE); END""")
+        self.store.db.execute("""CREATE TRIGGER ignore_fact BEFORE INSERT ON memories
+            WHEN NEW.kind='fact' BEGIN SELECT RAISE(IGNORE); END""")
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.record("a", output({"music":"Likes jazz"}))
         self.assertEqual(self.store.items(), [])
 
+    def approve(self, text):
+        row = next(r for r in self.store.items(True) if r["kind"] == "pending" and r["text"] == text)
+        self.store.change("confirm", row["id"])
+
     def test_correction_requires_explicit_related_target(self):
         self.store.record("a", output({"coffee":"Black coffee", "name":"Jo"}))
+        self.assertFalse(self.store.recall("name"))
+        self.approve("Jo")
         self.store.record("b", output({"morning drink":"Coffee with milk"}, replaces="coffee"))
         self.assertNotIn("Black coffee", str(self.store.items()))
         self.store.record("c", output({"sport":"Likes tennis"}, replaces="coffee"))
@@ -72,6 +79,8 @@ class Storage(unittest.TestCase):
 
     def test_name_survives_recency_and_unrelated_search(self):
         self.store.record("intro", output({"user_name": "Jo"}))
+        self.assertFalse(self.store.recall("name"))
+        self.approve("Jo")
         for n in range(8):
             self.store.record(str(n), output({f"hobby {n}": f"Plays game {n}"}))
         self.store.record("last", output({"pet_name": "Milo", "assistant_name": "Alex"}))
@@ -79,16 +88,21 @@ class Storage(unittest.TestCase):
         self.store = Store(self.path, embed)
         self.assertEqual(self.store.open()[0], "Caller name: Jo")
         self.assertEqual(len(self.store.recall()), 5)
+        self.store.record("discussion", output(summary="Ocean discussion"))
         self.assertTrue(any("call:" in x for x in self.store.recall()))
         self.assertEqual(self.store.recall("coffee")[0], "Caller name: Jo")
         self.assertEqual(self.store.recall("my name"), ["Caller name: Jo"])
 
     def test_name_correction_lookup_and_forget(self):
         self.store.record("intro", output({"name": "Jo", "pet_name": "Bear"}))
+        self.assertFalse(self.store.recall("name"))
+        self.approve("Jo")
         self.store.record("later", output({"caller name": "Sam"}))
         self.store.record("lookup", output({"name": "Sam"}, rename=True), lookup=True)
         self.assertEqual(self.store.recall("name"), ["Caller name: Jo"])
         self.store.record("later", output({"preferred_name": "Kai"}, rename=True))
+        self.assertEqual(self.store.recall("name"), ["Caller name: Jo"])
+        self.approve("Kai")
         self.assertEqual(self.store.recall("name"), ["Caller name: Kai"])
         self.assertTrue(self.store.forget("my name"))
         self.assertEqual(self.store.recall("name"), [])
@@ -102,7 +116,7 @@ class Storage(unittest.TestCase):
         self.store.db.close()
         self.store = Store(self.path, embed)
         self.assertIn("black coffee", self.store.recall("coffee")[0])
-        self.store.record("A", output({"coffee_preference": "Prefers coffee with oat milk"}))
+        self.store.record("A", output({"coffee_preference": "Prefers coffee with oat milk"}, replaces="coffee"))
         self.store.record("A", output({"another_label": "Prefers coffee with oat milk"}))
         self.assertEqual(len(self.store.recall("coffee")), 1)
         self.assertNotIn("black", str(self.store.items()))
@@ -215,7 +229,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
             engine._tokens = Mock(return_value=[1])
             engine.tokenizer.decode.side_effect = [first, output(summary="Ocean discussion")]
             with patch.dict("sys.modules", fish_mel=SimpleNamespace(log_mel=lambda x: x)):
-                task = engine.extract(np.ones(2), "", [])
+                task = engine.extract(np.ones(2), [])
                 with self.assertRaises(StopIteration) as result:
                     while True:
                         next(task)
@@ -235,7 +249,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         c.turn({"type": "resumed"})
         self.assertTrue(self.queue.empty())
 
-    def test_interruption_only_saves_heard(self):
+    def test_interruption_excludes_assistant(self):
         self.enable()
         c = self.call
         c.audio = np.ones(10)
@@ -245,7 +259,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         c.cancel()
         c.cancel()
         _, job = self.queue.get_nowait()
-        self.assertEqual(job["heard"], "Heard.")
+        self.assertNotIn("heard", job)
         self.assertTrue(self.queue.empty())
 
     async def test_delete_invalidates_jobs_and_context(self):
@@ -311,6 +325,17 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("oat milk", str(await post("delete", id=fact["id"])))
         self.assertFalse(await post("erase", text="DELETE ALL"))
         self.assertEqual(self.service.db.epoch, 4)
+        await self.service.db.run("record", "C", output({"name":"Jo"}))
+        candidate, = await post("list")
+        self.assertEqual(candidate["kind"], "pending")
+        caller, = await post("confirm", id=candidate["id"], text="Kai")
+        self.assertTrue(caller["confirmed"])
+        await self.service.db.run("record", "D", output({"name":"Sam"}))
+        _, proposal = await post("list")
+        self.assertEqual(proposal["current"], "Kai")
+        self.assertEqual(await post("dismiss_candidate", id=proposal["id"]), [caller])
+        self.assertTrue((await post("pin", id=caller["id"]))[0]["pinned"])
+        self.assertEqual(await post("unpin", id=caller["id"]), [caller])
 
     async def test_lookup_only_on_confirmation(self):
         from unittest.mock import patch
@@ -328,7 +353,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         c.heard = "Your preference is black coffee."
         c.cancel()
         job, request = self.queue.get_nowait()
-        self.assertEqual(request["heard"], "")
+        self.assertNotIn("heard", request)
         await self.service.record(job, output(summary="Memory lookup"))
         self.assertFalse(await self.service.db.run("items"))
 

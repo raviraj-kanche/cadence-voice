@@ -53,7 +53,7 @@ def subject(label):
     label = " ".join(label.lower().replace("_", " ").replace("-", " ").split())
     label = re.sub(r"^(?:my |user |preferred |preference for )+", "", label)
     label = re.sub(r" preferences?$", "", label) or "preference"
-    if label in {"caller name", "speaker name", "user's name", "display name", "what to call me"}:
+    if label in {"identity", "first name", "full name", "nickname", "alias", "given name", "caller name", "speaker name", "user's name", "display name", "what to call me"}:
         return "name"
     return label
 
@@ -71,6 +71,30 @@ class WriteResult:
     summary: bool = False
     rejected: int = 0
     query: str = ""
+    pending: int = 0
+    reinforced: int = 0
+
+
+IDENTITY = re.compile(r"\b(?:my name|(?:user|caller|speaker)(?:'s)? (?:name|is named|goes by)|"
+                      r"call me|introduced (?:myself|themselves|himself|herself)|nickname|preferred name|"
+                      r"addressed as|goes by|introductions?)\b", re.I)
+TRIVIAL = re.compile(r"\b(?:small talk|greetings?|greeted|pleasantries|casual chat|"
+                     r"said (?:hi|hello)|says (?:hi|hello)|how are you|good morning|"
+                     r"asks? (?:how they like|what they prefer|about (?:their|my) preferences)|"
+                     r"thanks|hello|goodbye|currently feeling|tired|hungry)\b|^(?:hi|hey|bye)\b", re.I)
+
+
+def priority(row, now):
+    days = max(0, (now - datetime.fromisoformat(row["lastMentioned"]).replace(tzinfo=timezone.utc)).total_seconds()/86400)
+    half = {"plan": 30, "summary": 14}.get(row["category"], 180)
+    return (.4 * row["importance"] + .25 * min(row["mentions"]/5, 1)
+            + .2 * 2 ** (-days/half) + .15 * row["confidence"])
+
+
+def metric(value):
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise ValueError("Invalid memory score")
+    return value
 
 
 def search_words(text):
@@ -100,8 +124,10 @@ class Store:
         self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute("PRAGMA foreign_keys=ON")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if existed and version < 6:
-            fd, backup = tempfile.mkstemp(prefix="pre-phase-6-", suffix=".sqlite3", dir=directory)
+        if version > 7:
+            raise ValueError("Unsupported memory version")
+        if existed and version < 7:
+            fd, backup = tempfile.mkstemp(prefix="pre-phase-6.3-" if version == 6 else "pre-phase-6-", suffix=".sqlite3", dir=directory)
             os.close(fd)
             copy = sqlite3.connect(backup)
             try:
@@ -127,6 +153,44 @@ class Store:
                 self.deduplicate()
                 self.db.execute("PRAGMA user_version=6")
 
+        if version < 7:
+            self._migrate()
+
+    def _migrate(self):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            columns = {r[1] for r in self.db.execute("PRAGMA table_info(memories)")}
+            for spec in ("category TEXT DEFAULT 'fact'", "importance REAL DEFAULT .5",
+                         "confidence REAL DEFAULT .65", "mentions INTEGER DEFAULT 0",
+                         "lastMentioned TEXT", "confirmed INTEGER DEFAULT 0",
+                         "pinned INTEGER DEFAULT 0", "archived INTEGER DEFAULT 0"):
+                if spec.split()[0] not in columns:
+                    self.db.execute("ALTER TABLE memories ADD COLUMN " + spec)
+            self.db.execute("""CREATE TABLE IF NOT EXISTS mentions(
+                memory INTEGER REFERENCES memories(id) ON DELETE CASCADE,
+                session TEXT, PRIMARY KEY(memory,session))""")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS pending(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT, text TEXT, category TEXT,
+                importance REAL, confidence REAL, updated TEXT, session TEXT, UNIQUE(topic,text))""")
+            self.db.execute("""CREATE TRIGGER IF NOT EXISTS discard_proposals AFTER DELETE ON memories
+                WHEN OLD.kind='fact' BEGIN DELETE FROM pending WHERE topic=OLD.topic; END""")
+            self.db.execute("UPDATE memories SET lastMentioned=updated WHERE lastMentioned IS NULL")
+            self.db.execute("UPDATE memories SET category='summary' WHERE kind='summary'")
+            rows = self.db.execute("SELECT * FROM memories").fetchall()
+            names = [r for r in rows if r["kind"] == "fact" and
+                     (subject(r["topic"]) == "name" or IDENTITY.search(r["text"]))]
+            for r in names:
+                self.db.execute("DELETE FROM memories WHERE id=?", (r["id"],))
+            for r in names:
+                self.db.execute("""INSERT OR IGNORE INTO pending(topic,text,category,importance,confidence,updated)
+                    VALUES('name',?,'identity',1,.65,?)""", (r["text"], r["updated"]))
+            for r in rows:
+                if (IDENTITY.search(r["text"]) or (r["kind"] == "summary" and
+                        (TRIVIAL.search(r["text"]) or r["text"] == "Updated personal details.")) or any(self.canonical(n["text"]) in self.canonical(r["text"])
+                                                     for n in names)):
+                    self.db.execute("UPDATE memories SET archived=1 WHERE id=?", (r["id"],))
+            self.db.execute("PRAGMA user_version=7")
+
     @staticmethod
     def canonical(text):
         return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
@@ -141,7 +205,7 @@ class Store:
             seen.add(key)
 
     def suggestions(self):
-        rows = self.db.execute("SELECT * FROM memories WHERE kind='fact' ORDER BY updated DESC,id DESC").fetchall()
+        rows = self.db.execute("SELECT * FROM memories WHERE kind='fact' AND archived=0 AND category!='identity' ORDER BY updated DESC,id DESC").fetchall()
         ignored = {tuple(r) for r in self.db.execute("SELECT a,b FROM reviewed")}
         if len(rows) < 2:
             return []
@@ -182,9 +246,16 @@ class Store:
             else:
                 self.db.execute("INSERT INTO reviewed VALUES (?,?,?)", (*sorted((a,b)), action))
 
-    def items(self):
-        return [dict(row) for row in self.db.execute(
-            "SELECT id,kind,text,created,updated FROM memories ORDER BY updated DESC")]
+    def items(self, include_pending=False):
+        rows = [dict(row) for row in self.db.execute("""SELECT id,kind,text,created,updated,
+            category,importance,confidence,mentions,lastMentioned,confirmed,pinned,archived
+            FROM memories ORDER BY pinned DESC,updated DESC""")]
+        if include_pending:
+            rows.extend(dict(row) for row in self.db.execute("""SELECT -p.id id,'pending' kind,
+                p.text,p.updated created,p.updated,p.category,p.importance,p.confidence,
+                m.text AS current FROM pending p LEFT JOIN memories m
+                ON m.kind='fact' AND m.topic=p.topic ORDER BY p.updated DESC"""))
+        return rows
 
     @property
     def embed(self):
@@ -206,29 +277,30 @@ class Store:
 
     def subjects(self):
         return [r[0] for r in self.db.execute(
-            "SELECT topic FROM memories WHERE kind='fact' ORDER BY updated DESC LIMIT 64")]
+            "SELECT topic FROM memories WHERE kind='fact' AND archived=0 ORDER BY updated DESC LIMIT 64")]
 
     def recall(self, query=""):
         # Identity must survive recency eviction and unrelated semantic searches.
         # Never infer it from a summary, a contact, or the assistant's name.
         caller = self.db.execute(
-            "SELECT text FROM memories WHERE kind='fact' AND topic='name'").fetchone()
+            "SELECT text FROM memories WHERE kind='fact' AND topic='name' AND confirmed=1").fetchone()
         pinned = ["Caller name: " + caller["text"]] if caller else []
         if name_query(query):
             return pinned
+        now = datetime.now(timezone.utc)
+        available = self.db.execute("""SELECT * FROM memories WHERE archived=0 AND category!='identity' AND NOT(kind='fact' AND topic='name')
+            ORDER BY updated DESC,id DESC""").fetchall()
         if not query or query.lower().strip(" .?!") in ("all", "me", "everything", "about me"):
-            recent = "SELECT * FROM memories WHERE kind=? ORDER BY updated DESC LIMIT 5"
-            facts = self.db.execute(recent, ("fact",)).fetchall()
-            summaries = self.db.execute(recent, ("summary",)).fetchall()
-            facts = [r for r in facts if subject(r["topic"]) != "name"]
-            # Keep the recent summary slot even when the name is old.
-            slots = 4 - len(pinned)
-            rows = facts[:slots] + summaries[:max(1, slots+1-len(facts))] + facts[slots:]
+            rows = sorted(available, key=lambda r: (r["pinned"], priority(r, now)), reverse=True)
+            slots = 5 - len(pinned)
+            summary = next((r for r in rows if r["kind"] == "summary"), None)
+            if summary and summary not in rows[:slots] and not rows[slots-1]["pinned"]:
+                rows[slots-1] = summary
         else:
             vec = self.embed(clean(query))
             terms = search_words(query)
             scored = []
-            for r in self.db.execute("SELECT * FROM memories ORDER BY updated DESC,id DESC"):
+            for r in available:
                 fact = r["kind"] == "fact"
                 if fact and subject(r["topic"]) == "name":
                     continue
@@ -239,30 +311,69 @@ class Store:
                 elif terms and terms <= search_words(r["text"]):
                     score = max(score, .65) + (.15 if fact else 0)
                 if score >= .32:
-                    scored.append((score, r))
+                    scored.append((score + .15 * priority(r, now) + .1 * r["pinned"], r))
             rows = [r for _, r in sorted(scored, key=lambda x: -x[0])]
         return pinned + [(r["topic"] + ": " + r["text"])[:180] if r["kind"] == "fact"
                 else r["updated"][:10] + " call: " + r["text"][-180:] for r in rows[:5-len(pinned)]]
 
-    def _put(self, kind, topic, text):
+    def _put(self, kind, topic, text, category=None, importance=.6, confidence=1., confirmed=True):
         now = datetime.now(timezone.utc).isoformat()
+        category = category or ("identity" if kind == "fact" and topic == "name" else kind)
+        if category != "identity" and IDENTITY.search(text):
+            raise ValueError("Use Identity for caller names")
         v = self.embed((topic + ": " if kind == "fact" else "") + text).astype(np.float32).tobytes()
-        self.db.execute("""INSERT INTO memories(kind,topic,text,created,updated,vector)
-                        VALUES(?,?,?,?,?,?) ON CONFLICT(kind,topic) DO UPDATE SET
-                        text=excluded.text, updated=excluded.updated, vector=excluded.vector""",
-                        (kind, topic, text, now, now, v))
+        key = kind, topic
+        self.db.execute("""INSERT INTO memories(kind,topic,text,created,updated,vector,
+            category,importance,confidence,confirmed,lastMentioned) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(kind,topic) DO UPDATE SET text=excluded.text,updated=excluded.updated,
+            vector=excluded.vector,category=excluded.category,importance=excluded.importance,
+            confidence=excluded.confidence,confirmed=excluded.confirmed,lastMentioned=excluded.updated,
+            mentions=0,archived=0""", (*key, text, now, now, v, category, importance, confidence, confirmed, now))
+        row = self.db.execute("SELECT * FROM memories WHERE kind=? AND topic=?", key).fetchone()
+        if not row or row["text"] != text or not row["vector"] or row["updated"] != now:
+            raise sqlite3.IntegrityError("Memory write verification failed")
+        self.db.execute("DELETE FROM mentions WHERE memory=?", (row["id"],))
+        if kind == "fact":
+            self.db.execute("DELETE FROM pending WHERE topic=?", (topic,))
+        return row["id"]
+
+    def _mention(self, ident, session):
+        if not self.db.execute("INSERT OR IGNORE INTO mentions VALUES(?,?)", (ident, session)).rowcount:
+            return False
+        result = self.db.execute("UPDATE memories SET mentions=mentions+1,lastMentioned=? WHERE id=?",
+                                 (datetime.now(timezone.utc).isoformat(), ident))
+        if result.rowcount != 1:
+            raise sqlite3.IntegrityError("Mention verification failed")
+        return True
 
     def change(self, action, ident, text=""):
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             if action == "erase" and text == "DELETE ALL":
+                self.db.execute("DELETE FROM pending")
                 self.db.execute("DELETE FROM memories")
+                return
+            if action in ("confirm", "dismiss_candidate"):
+                row = self.db.execute("SELECT * FROM pending WHERE -id=?", (ident,)).fetchone()
+                if not row:
+                    raise ValueError("Proposal expired")
+                if action == "confirm":
+                    value = clean(text or row["text"], 180 if row["category"] == "identity" else 480)
+                    saved = self._put("fact", row["topic"], value, row["category"], row["importance"])
+                    if row["session"] and value == row["text"]:
+                        self._mention(saved, row["session"])
+                else:
+                    self.db.execute("DELETE FROM pending WHERE id=?", (row["id"],))
                 return
             row = self.db.execute("SELECT * FROM memories WHERE id=?", (ident,)).fetchone()
             if not row:
                 raise ValueError("Unknown memory")
             if action == "edit":
-                self._put(row["kind"], row["topic"], clean(text, 480))
+                limit = 180 if row["category"] == "identity" else 480
+                self._put(row["kind"], row["topic"], clean(text, limit), row["category"], row["importance"])
                 self.deduplicate()
+            elif action in ("pin", "unpin"):
+                self.db.execute("UPDATE memories SET pinned=? WHERE id=?", (action == "pin", ident))
             elif action == "delete":
                 self.db.execute("DELETE FROM memories WHERE id=?", (ident,))
             else:
@@ -271,7 +382,8 @@ class Store:
     def forget(self, query):
         if subject(clean(query).strip(" .?!")) == "name":
             with self.db:
-                return bool(self.db.execute(
+                removed = self.db.execute("DELETE FROM pending WHERE topic='name'").rowcount
+                return bool(removed + self.db.execute(
                     "DELETE FROM memories WHERE kind='fact' AND topic='name'").rowcount)
         # Only delete a single unambiguous fact with a matching subject.
         words = set(re.findall(r"\w+", clean(query).lower())) - {
@@ -294,84 +406,97 @@ class Store:
             return WriteResult()
         entries = {}
         rejected = 0
+        if lookup:
+            return WriteResult()
         for label, value in facts.items():
             try:
-                key, text = subject(clean(label, 60)), clean(value, 180)
+                key = subject(clean(label, 60))
+                meta = value if isinstance(value, dict) else {"text": value}
+                text = clean(meta.get("text"), 180)
+                category = meta.get("category", "fact")
+                if not key or category not in ("identity", "fact", "preference", "plan"):
+                    raise ValueError()
+                if key == "name" or category == "identity" or IDENTITY.search(text) or IDENTITY.search(key):
+                    key, category = "name", "identity"
+                importance = metric(meta.get("importance", .6))
+                confidence = metric(meta.get("confidence", data.get("confidence", .85)))
+                if any(pattern.search(key + " " + text) for pattern in (AFFECT, TRIVIAL)):
+                    raise ValueError()
+                if meta.get("explicit") is False or meta.get("durable") is False:
+                    raise ValueError()
+                if meta.get("uncertain") or data.get("uncertain") or re.search(
+                        r"\b(maybe|might|possibly|probably|unsure|uncertain)\b", text, re.I):
+                    confidence = min(.5, confidence)
+                entries[key] = (text, category, importance, confidence)
             except ValueError:
                 rejected += 1
-                continue
-            if AFFECT.search(key) or AFFECT.search(text):
-                rejected += 1
-                continue
-            if key == "name" and (lookup or (data.get("rename") is not True and
-                    self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic='name'").fetchone())):
-                rejected += 1
-                continue
-            entries[key] = text
-        # A correction can use a new label. Require an explicit, single
-        # existing target from the extraction, never a similarity-only guess.
-        target = data.get("replaces")
-        if len(entries) == 1 and isinstance(target, str) and target.strip() and not lookup:
-            key, text = next(iter(entries.items()))
-            old = subject(target)
-            if (old != key and "name" not in (old, key)
-                    and self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?", (old,)).fetchone()
-                    and not self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?", (key,)).fetchone()
-                    and search_words(old) & search_words(key + " " + text)):
-                entries = {old: text}
-
-        summary = ""
-        if entries:
-            summary = "Updated personal details."
-        elif not facts and not lookup and data.get("summary"):
-            try:
-                summary = clean(data["summary"], 160)
-            except ValueError:
-                rejected += 1
-            if AFFECT.search(summary):
-                summary = ""
-                rejected += 1
-        if not entries and not summary:
-            return WriteResult(rejected=rejected)
 
         try:
             query = clean(data.get("topic"), 100)
         except ValueError:
             query = ""
-        written = {}
-
-        def save(kind, key, text):
-            row = self.db.execute("SELECT text FROM memories WHERE kind=? AND topic=?", (kind,key)).fetchone()
-            if row and row[0] == text:
-                return
-            self._put(kind, key, text)
-            written[kind, key] = text
-
+        target = data.get("replaces")
+        target = subject(target) if isinstance(target, str) else ""
+        written = pending = reinforced = 0
+        summarized = False
         with self.db:
-            for key, text in entries.items():
-                old = self.db.execute("SELECT topic FROM memories WHERE kind='fact' AND text=? COLLATE NOCASE",
-                                      (text,)).fetchone()
-                if old and key != old[0] and "name" not in (key, old[0]):
-                    exists = self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?",
-                                             (key,)).fetchone()
-                    if not exists:
-                        key = old[0]
-                save("fact", key, text)
-            if entries:
-                self.deduplicate()
-            if summary and (not entries or written):
-                row = self.db.execute("SELECT text FROM memories WHERE kind='summary' AND topic=?",
-                                      (session,)).fetchone()
-                parts = row[0].split(" · ") if row else []
-                parts = [p for p in parts if p != summary] + [summary]
-                while len(" · ".join(parts)) > 480:
-                    parts.pop(0)
-                save("summary", session, " · ".join(parts))
-            for pair, text in written.items():
-                row = self.db.execute("SELECT text,length(vector) FROM memories WHERE kind=? AND topic=?", pair).fetchone()
-                if not row or row[0] != text or not row[1]:
-                    raise sqlite3.IntegrityError("Memory write verification failed")
-        return WriteResult(sum(kind == "fact" for kind, _ in written), ("summary", session) in written, rejected, query)
+            self.db.execute("BEGIN IMMEDIATE")
+            for key, (text, category, importance, confidence) in entries.items():
+                correction = False
+                if target and len(entries) == 1 and "name" not in (key, target):
+                    if (target == key or search_words(target) & search_words(key + " " + text)):
+                        correction = bool(self.db.execute(
+                            "SELECT 1 FROM memories WHERE kind='fact' AND topic=?", (target,)).fetchone())
+                        if correction:
+                            key = target
+                old = self.db.execute("SELECT * FROM memories WHERE kind='fact' AND topic=?", (key,)).fetchone()
+                if not old and key != "name":
+                    old = self.db.execute("""SELECT * FROM memories WHERE kind='fact' AND topic!='name'
+                        AND text=? COLLATE NOCASE""", (text,)).fetchone()
+                    if old:
+                        key = old["topic"]
+                if old and self.canonical(old["text"]) == self.canonical(text):
+                    if confidence >= .8 and not old["archived"]:
+                        reinforced += self._mention(old["id"], session)
+                    continue
+                waiting = self.db.execute("SELECT 1 FROM pending WHERE topic=? OR text=? COLLATE NOCASE",
+                                          (key, text)).fetchone()
+                if (waiting or category == "identity" or confidence < .8 or (target and not correction)
+                        or (old and (not correction or old["confirmed"] or old["archived"]))):
+                    self.db.execute("""INSERT OR IGNORE INTO pending
+                        (topic,text,category,importance,confidence,updated,session) VALUES(?,?,?,?,?,?,?)""",
+                        (key, text, category, importance, confidence, datetime.now(timezone.utc).isoformat(), session))
+                    if not self.db.execute("SELECT 1 FROM pending WHERE topic=? AND text=?", (key,text)).fetchone():
+                        raise sqlite3.IntegrityError("Proposal verification failed")
+                    pending += 1
+                    continue
+                ident = self._put("fact", key, text, category, importance, confidence, False)
+                self._mention(ident, session)
+                written += 1
+
+            # Never duplicate a proposal or a correctable fact into call history.
+            if not facts and data.get("summary") and not data.get("uncertain") and not target:
+                try:
+                    summary = clean(data["summary"], 160)
+                    if (any(p.search(summary) for p in (AFFECT, TRIVIAL, IDENTITY))
+                            or metric(data.get("confidence", .85)) < .8
+                            or data.get("meaningful") is False
+                            or any(self.canonical(r[0]) in self.canonical(summary) for r in
+                                   self.db.execute("SELECT text FROM pending UNION SELECT text FROM memories WHERE category='identity'"))):
+                        raise ValueError()
+                except ValueError:
+                    rejected += 1
+                else:
+                    row = self.db.execute("SELECT text FROM memories WHERE kind='summary' AND topic=?",
+                                          (session,)).fetchone()
+                    parts = row[0].split(" · ") if row else []
+                    if summary not in parts:
+                        parts.append(summary)
+                        while len(" · ".join(parts)) > 480:
+                            parts.pop(0)
+                        self._put("summary", session, " · ".join(parts), "summary", .45, .85, False)
+                        summarized = True
+        return WriteResult(written, summarized, rejected, query, pending, reinforced)
 
 
 class Memory:

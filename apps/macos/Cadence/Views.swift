@@ -26,9 +26,9 @@ struct Root: View {
                             Image(systemName:page.icon).foregroundStyle(session.page == page ? Color.mint : Color.primary)
                         }.font(.system(size:15)).padding(.vertical,8).tag(page)
                     }
-                    if !session.privateCall && session.notes.contains(where: { $0.kind == "summary" }) {
+                    if !session.privateCall && session.notes.contains(where: { $0.kind == "summary" && $0.archived != 1 }) {
                         Section("Recent") {
-                            ForEach(session.notes.filter { $0.kind == "summary" }.prefix(5)) { note in
+                            ForEach(session.notes.filter { $0.kind == "summary" && $0.archived != 1 }.prefix(5)) { note in
                                 Button {
                                     session.search = note.text
                                     session.page = .memory
