@@ -180,6 +180,12 @@ Audio flows in both directions at once. The assistant uses a cascade with an int
 
 The server binds to `127.0.0.1:8765`. Both clients send microphone audio to `/call` on that local server. [Model status](http://127.0.0.1:8765/status) reports readiness, errors, and memory use.
 
+### Repeated speech
+
+The Thinker uses low-temperature sampling for spoken prose with a small penalty on the last 80 generated tokens. It keeps the opening routing decision, memory extraction and rolling summaries deterministic. Before speech synthesis, Cadence stops a reply when it detects an immediate duplicate sentence of four or more words, a recurring short sentence, or a repeated word sequence. Short emphasis is allowed. A deliberate request for multiple identical sentences can be shortened too. Repeated long answers are condensed in the next prompt. Conversation history still shows completed phrases.
+
+S2-Pro also has a per-phrase duration limit based on spoken text, excluding delivery cues. A capped phrase is excluded from completed history. The local [status endpoint](http://127.0.0.1:8765/status) reports `repeat_stops` for detected text loops and `voice_limits` for phrases that reached their audio budget. Counts reset on server restart, include speculative generation and exclude private calls. They contain no text or audio. A duration limit alone cannot establish that the voice repeated itself.
+
 ### Interruptions and listening sounds
 
 Both clients keep speaking until Fish confirms a new user turn. This can add a few hundred milliseconds to voice interruptions. **Stop Reply** remains immediate. The browser keeps playback volume steady during background sounds.

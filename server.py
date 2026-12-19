@@ -56,6 +56,7 @@ class Pool:
         self.epoch = mp.Value("q", 0)
         self.memory = None
         self.testing = False
+        self.repeat_stops = self.voice_limits = 0
         self.native_key = None
         self.stopping = False
         self.queues = {}
@@ -108,6 +109,7 @@ class Pool:
         return dict(service="cadence", protocol=5, busy=self.call is not None, test_memory=self.testing,
                     memory_warning=self.memory.warning if self.memory else "",
                     last_memory_failure=self.memory.last_failure if self.memory else "",
+                    repeat_stops=self.repeat_stops, voice_limits=self.voice_limits,
                     jobs_pending=self.memory.pending if self.memory else 0,
                     jobs_processed=self.memory.processed if self.memory else 0,
                     jobs_saved=self.memory.saved if self.memory else 0,
@@ -339,13 +341,21 @@ class Call:
             self.command = payload
             if self.committed:
                 self.pool.memory.spawn(self.pool.memory.command(self, self.key))
+        elif kind == "repeat_stop":
+            # Count current-generation events only. Private calls leave no counters.
+            if self.notes is not None:
+                self.pool.repeat_stops += 1
         elif kind == "phrase":
             self.pending += 1
             self.pool.queues["voice"].put((key, (payload[0], self.rasp, self.voice)))
         elif kind == "audio":
             phrase, samples, elapsed = payload
             self.voice_samples += len(samples)
-            if phrase:
+            if phrase is None or phrase:
+                if phrase is None:
+                    if self.notes is not None:
+                        self.pool.voice_limits += 1
+                    phrase = ""
                 self.pending -= 1
                 self.send("speed", value=round(self.voice_samples / 44100 / elapsed, 2))
                 self.voice_samples = 0

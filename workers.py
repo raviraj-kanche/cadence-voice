@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
+from reply_guard import ReplyGuard, prompt_history, voice_budget
+
 
 MemoryCommand = namedtuple("MemoryCommand", "action topic")
 MEMORY_TOOLS = [
@@ -46,8 +48,9 @@ STYLE = re.compile(r"\[(" + "|".join(DELIVERY) + r")\]\s*", re.I)
 ACCENT = "[speaking American English with a standard US accent]"
 
 
-def voiced_phrases(phrases, expression="Expressive"):
+def voiced_phrases(phrases, expression="Expressive", guard=None):
     """Carry delivery across a reply, keeping cues out of spoken history."""
+    guard = guard or ReplyGuard()
     style = "warm"
     first = True
     transitions = 0
@@ -61,7 +64,7 @@ def voiced_phrases(phrases, expression="Expressive"):
             if first or (expression == "Expressive" and transitions < 2 and proposed != style):
                 transitions += int(not first)
                 style = proposed
-        clean = STYLE.sub("", phrase).strip()
+        clean = guard.accept(STYLE.sub("", phrase).strip())
         if clean:
             breath = " [inhale]" if expression == "Expressive" and first and style == "gentle" and len(clean) >= 45 else ""
             direction = DELIVERY[style]
@@ -69,6 +72,8 @@ def voiced_phrases(phrases, expression="Expressive"):
                 direction = f"[warm, relaxed, slightly {SUBTLE[style]}]"
             yield clean, f"{ACCENT} {direction}{breath} {clean}"
             first = False
+        if guard.stopped:
+            return
 
 
 class Detector:
@@ -210,6 +215,8 @@ class Thinker:
             "If asked to continue, pick up where you left off and finish the story or explanation. "
             "Do not stop to ask whether to continue. "
             "Skip stock openings, forced questions, filler and markdown. "
+            "Finish once you have answered. Do not loop or restate the same sentence. "
+            "When asked to continue, advance the conversation without repeating the previous answer. "
             "Never guess a caller's name. Use a name only if the caller introduced themselves "
             "in this call or a Caller name note is available. Otherwise ask what to call them if needed. "
             "Match the energy of the speaker without assuming how they feel. "
@@ -248,7 +255,7 @@ class Thinker:
         if not preparing:
             self.history[key] = features
             history.append((key, ""))
-        for index, answer in history:
+        for index, answer in prompt_history(history):
             if index not in self.history:
                 continue
             clip = self.history[index]
@@ -379,15 +386,32 @@ class Thinker:
             if not cancelled():
                 self.prepared = (turn, full_head, tuple(audio), cache)
             return
+        # Use constrained sampling for spoken prose only. The initial routing
+        # decision, memory tools, extraction and compaction stay deterministic.
+        spoken = turn is not None
+        generated = []
+        if spoken:
+            from mlx_lm.sample_utils import make_sampler, make_repetition_penalty
+            sample = make_sampler(temp=.55, top_k=20)
+            penalize = make_repetition_penalty(1.08, context_size=80)
         for i in range(limit):
             if cancelled():
                 return
             logits = self.model(tokens, cache=cache, input_embeddings=embedding)
             embedding = None
-            tokens = mx.argmax(logits[:, -1, :], axis=-1)[:, None]
+            scores = logits[:, -1, :]
+            if spoken and i >= 5:
+                scores = penalize(mx.array(generated[-80:]), scores)
+                tokens = sample(scores - mx.logsumexp(scores, axis=-1, keepdims=True))[:, None]
+            else:
+                tokens = mx.argmax(scores, axis=-1)[:, None]
             token = tokens.item()
             if token == tok.eos_token_id:
                 break
+            if spoken:
+                generated.append(token)
+                if i < 5 and "<tool_call>" in tok.decode(generated, skip_special_tokens=False):
+                    spoken = False
             yield token
 
     def extract(self, pcm, heard, subjects):
@@ -559,10 +583,11 @@ class Voice:
         self.cache = prefill_voice(self.model, build_voice_prefix(mx.array(codes), transcript, self.tokenizer))
         self.references[name] = self.cache
 
-    def speak(self, text, cancelled, emit=None, rasp=0):
+    def speak(self, text, cancelled, emit=None, rasp=0, spoken=None):
         from fish_speech_mlx.generate import generate, build_text_suffix, GenerationConfig
         prompt = build_text_suffix(text, self.tokenizer)
-        size = len(self.tokenizer.encode(text, add_special_tokens=False))
+        size = len(self.tokenizer.encode(spoken or text, add_special_tokens=False))
+        budget = voice_budget(size)
         decoder = PhraseDecoder(self.codec, rasp)
 
         def decode(prefix, final=False):
@@ -570,10 +595,10 @@ class Voice:
                 return
             audio = decoder.packet(prefix, final)
             if emit and not cancelled() and len(audio):
-                emit(audio, final)
+                emit(audio, final, final and prefix.shape[-1] >= budget)
 
-        codes, metrics = generate(self.model, prompt, GenerationConfig(max_new_tokens=420),
-                                  voice_cache=self.cache, text_token_count=size, cancelled=cancelled,
+        codes, metrics = generate(self.model, prompt, GenerationConfig(max_new_tokens=budget),
+                                  voice_cache=self.cache, cancelled=cancelled,
                                   on_frames=decode)
         if cancelled():
             return None
@@ -638,22 +663,27 @@ def worker(role, inbox, outbox, generation, detecting, atd_backend, epoch, synth
                         engine.prepared = None
                         print("History preparation skipped", type(exc).__name__, flush=True)
                     continue
-                for phrase in voiced_phrases(phrases, settings.get("expression", "Expressive")):
+                guard = ReplyGuard()
+                for phrase in voiced_phrases(phrases, settings.get("expression", "Expressive"), guard):
                     if isinstance(phrase, MemoryCommand):
                         outbox.put(("lookup", key, *phrase))
                         break
                     outbox.put(("phrase", key, phrase))
                 else:
+                    if guard.stopped:
+                        outbox.put(("repeat_stop", key))
                     outbox.put(("context", key, max(0, len(engine.history)-1), bool(engine.summary)))
                     outbox.put(("done", key))
             else:
                 (clean, prompt), rasp, voice = request
                 engine.select(voice)
-                def emit(samples, final):
-                    outbox.put(("audio", key, clean if final else "", samples, time.monotonic() - start))
+                def emit(samples, final, capped):
+                    # A truncated phrase must never be acknowledged as fully heard.
+                    label = None if capped else (clean if final else "")
+                    outbox.put(("audio", key, label, samples, time.monotonic() - start))
                 synthesizing.set()
                 try:
-                    engine.speak(prompt, cancelled, emit, rasp)
+                    engine.speak(prompt, cancelled, emit, rasp, spoken=clean)
                 finally:
                     synthesizing.clear()
     except Exception:
