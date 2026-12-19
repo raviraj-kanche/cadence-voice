@@ -6,12 +6,22 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from server import Call
+from server import Call, parse_args
 from thinker_stream import AudioBlock, BLOCK, OVERLAP, FeatureSlot, TurnStream
 from workers import Thinker
 
 
 class StreamingTests(unittest.TestCase):
+    def test_native_launch_defaults_and_overrides(self):
+        for flags, expected in [
+            ([], (True, True)),
+            (["--no-shared-encoding"], (False, True)),
+            (["--no-streaming-thinker"], (True, False)),
+            (["--no-shared-encoding", "--no-streaming-thinker"], (False, False)),
+        ]:
+            args = parse_args(["--no-browser", "--atd-backend", "mlx-4bit", *flags])
+            self.assertEqual((args.shared_encoding, args.streaming_thinker), expected)
+
     def test_feature_identity_and_boundaries(self):
         slot = FeatureSlot()
         features = np.ones(13)

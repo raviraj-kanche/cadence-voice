@@ -163,17 +163,17 @@ Use `--atd-backend torch` to return to the previous PyTorch MPS BF16 detector. S
 
 ## Phase 6.4 Thinker options
 
-Both features are **opt-in**. The [Phase 6.4 replay](BENCHMARK.md) reused all 116 eligible encodings without playback gaps. Median synthesis reached 2.06× against a 2.2× release goal. For a trial with the native app, start the server with the flags below before opening Cadence. The next automatic launch uses the existing defaults.
+Both features are **enabled by default**. Open Cadence normally to start both automatically. The [Phase 6.4 replay](BENCHMARK.md) reused all 116 eligible encodings without playback gaps. Median synthesis reached 2.06× against a 2.2× release goal.
 
 Cadence adapts the [MLX-Audio Fish streaming approach](https://github.com/Neywa-Labs/mlx-audio/blob/main/mlx_audio/stt/models/fish_omni/README.md) to its existing 4-bit Thinker. It uses the locally installed weights and needs no additional runtime or database migration.
 
 - **Shared encoding** lets a confirmed memory job use the reply’s audio features after checking the memory generation, call, turn and exact samples. An early hangup or cache miss falls back to processing the original audio. Private calls never submit memory jobs.
 - **Streaming Thinker** prepares one-second audio blocks and the language cache during speech. The final request checks the audio prefix, prompt and history. Resumed speech cancels a tentative draft. If streaming preparation fails, Cadence can process the complete utterance again before sending a reply.
 
-Stop the existing server first. To exercise both features or revert to the previous processing path, run one of these commands.
+For manual testing, stop the existing server first. The first command uses both defaults. The second disables both for that server session.
 
 ```bash
-./start.sh --shared-encoding --streaming-thinker
+./start.sh --no-browser
 ./start.sh --no-shared-encoding --no-streaming-thinker
 ```
 

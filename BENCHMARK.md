@@ -19,7 +19,7 @@ The [full replay](soak.json) ran with both flags enabled after the block-boundar
 | Median synthesis | **2.06×** | ≥2.2× |
 | Memory failures / playback underruns | 0 / 0 | 0 / 0 |
 
-Synthesis missed the release target. Both optimizations remain opt-in. The Mac reported battery power before the short comparisons and AC power during the long replay. Treat the long replay as an acceptance check. Power, generated wording and device load can affect throughput.
+Synthesis missed the release target. Both optimizations were enabled by default after the user tested them and accepted the synthesis tradeoff. The Mac reported battery power before the short comparisons and AC power during the long replay. Treat the long replay as an acceptance check. Power, generated wording and device load can affect throughput.
 
 ### Isolated Thinker
 

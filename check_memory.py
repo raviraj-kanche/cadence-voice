@@ -45,11 +45,9 @@ def server(directory, *flags):
             raise RuntimeError("Stop the existing Cadence server before the memory test")
     command = """import multiprocessing as mp,sys
 from pathlib import Path
-from types import SimpleNamespace
-from server import run,DEFAULT_ATD
+from server import run, parse_args
 mp.set_start_method('spawn')
-options = dict(shared_encoding="--shared-encoding" in sys.argv, streaming_thinker="--streaming-thinker" in sys.argv) if len(sys.argv)>2 else {}
-run(SimpleNamespace(atd_backend=DEFAULT_ATD,check=False,no_browser=True, **options),Path(sys.argv[1]))
+run(parse_args(["--no-browser", *sys.argv[2:]]), Path(sys.argv[1]))
 """
     process = subprocess.Popen([sys.executable, "-c", command, directory, *flags],
                                env=dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",

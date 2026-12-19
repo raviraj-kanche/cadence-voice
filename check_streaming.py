@@ -84,8 +84,9 @@ def compare_live():
     from pathlib import Path
     from check_memory import server, status
     from soak import replay
-    for flags in (("--no-shared-encoding",), ("--shared-encoding",),
-                  ("--streaming-thinker",), ("--shared-encoding", "--streaming-thinker")):
+    for flags in (("--no-shared-encoding", "--no-streaming-thinker"),
+                  ("--shared-encoding", "--no-streaming-thinker"),
+                  ("--no-shared-encoding", "--streaming-thinker"), ("--shared-encoding", "--streaming-thinker")):
         with tempfile.TemporaryDirectory() as directory, server(directory, *flags):
             print("Testing", flags, status()["memory"], flush=True)
             asyncio.run(replay(78, Path(directory) / "short.json"))

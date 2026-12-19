@@ -48,7 +48,7 @@ def footprint(pid):
 
 
 class Pool:
-    def __init__(self, atd_backend=DEFAULT_ATD, shared_encoding=False, streaming_thinker=False):
+    def __init__(self, atd_backend=DEFAULT_ATD, shared_encoding=True, streaming_thinker=True):
         self.shared_encoding = shared_encoding
         self.streaming_thinker = streaming_thinker
         self.metrics = dict.fromkeys(METRICS, 0)
@@ -616,8 +616,7 @@ def run(args, test_directory=None):
             pass
         except BlockingIOError:
             raise SystemExit("Cadence is already running")
-    pool = Pool(args.atd_backend, getattr(args, "shared_encoding", False),
-                getattr(args, "streaming_thinker", False))
+    pool = Pool(args.atd_backend, args.shared_encoding, args.streaming_thinker)
     pool.testing = test_directory is not None
     pool.memory = Service(pool, test_directory if pool.testing else HOME)
     try:
@@ -634,17 +633,21 @@ def run(args, test_directory=None):
             lock.close()
 
 
-if __name__ == "__main__":
-    mp.set_start_method("spawn")
+def parse_args(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--atd-backend", choices=("torch", "mlx-bf16", "mlx-8bit", "mlx-4bit"),
                         default=DEFAULT_ATD, help="Turn detector backend (default %(default)s)")
-    parser.add_argument("--shared-encoding", action=argparse.BooleanOptionalAction, default=False)
-    parser.add_argument("--streaming-thinker", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--shared-encoding", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--streaming-thinker", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--test-memory", action="store_true", help="Use temporary memory for offline tests")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    mp.set_start_method("spawn")
+    args = parse_args()
     if args.test_memory or args.check:
         with tempfile.TemporaryDirectory(prefix="cadence-test-") as directory:
             run(args, Path(directory))
