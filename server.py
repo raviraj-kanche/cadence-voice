@@ -24,6 +24,7 @@ if __name__ == "__mp_main__":
         site.addsitedir(directory)
 import numpy as np
 from workers import DEFAULT_ATD, worker
+from thinker_stream import AudioBlock, BLOCK, OVERLAP, METRICS
 
 
 class Usage(ctypes.Structure):
@@ -47,7 +48,10 @@ def footprint(pid):
 
 
 class Pool:
-    def __init__(self, atd_backend=DEFAULT_ATD):
+    def __init__(self, atd_backend=DEFAULT_ATD, shared_encoding=False, streaming_thinker=False):
+        self.shared_encoding = shared_encoding
+        self.streaming_thinker = streaming_thinker
+        self.metrics = dict.fromkeys(METRICS, 0)
         self.atd_backend = atd_backend
         self.results = mp.Queue()
         self.version = mp.Value("q", 0)
@@ -73,7 +77,7 @@ class Pool:
             mp.set_executable(".atd/bin/python" if torch_worker else sys.executable)
             inbox = self.queues[role] = mp.Queue()
             args = (role, inbox, self.results, self.version, self.detecting,
-                    self.atd_backend, self.epoch, self.synthesizing)
+                    self.atd_backend, self.epoch, self.synthesizing, self.shared_encoding)
             process = mp.Process(target=worker, args=args, daemon=True)
             process.start()
             self.processes[role] = process
@@ -116,6 +120,8 @@ class Pool:
                     jobs_skipped=self.memory.skipped if self.memory else 0,
                     memory_status=self.memory.status if self.memory else "",
                     memory_failures=self.memory.failures if self.memory else 0,
+                    shared_encoding=self.shared_encoding, streaming_thinker=self.streaming_thinker,
+                    encoding=dict(self.metrics),
                     atd_backend=self.atd_backend, ready=sorted(self.ready), error=self.failure, memory=round(total, 1),
                     peak=round(self.peak, 1), workers={k: round(v/1024**3, 1) for k,v in sizes.items()})
 
@@ -142,6 +148,8 @@ class Pool:
             elif kind == "error":
                 print(payload[0])
                 self.failure = f"{key} failed. Check the terminal and restart."
+            elif kind == "encoding":
+                self.metrics[key] += payload[0]
             elif kind == "record":
                 self.memory.spawn(self.memory.record(key, payload[0]))
             elif self.call:
@@ -197,8 +205,12 @@ class Call:
 
     def cancel(self):
         self.finish_memory()
+        if hasattr(self, "key") and (getattr(self.pool, "streaming_thinker", False)
+                                    or getattr(self.pool, "shared_encoding", False)):
+            self.pool.queues["thinker"].put((self.key, "release"))
         self.audio = self.command = None
         self.heard = ""
+        self.stream_offset = 0
         self.listening_turn = False
         self.voiced_ticks = 0
         self.last_voiced = False
@@ -238,7 +250,31 @@ class Call:
         request = (None if prepare else self.audio, self.history.copy())
         if self.notes is not None or self.profile:
             request += (dict(memory=self.notes, searched=searched, **self.profile),)
+        if getattr(self.pool, "shared_encoding", False) and self.notes is not None and not prepare:
+            request[2]["encoding_id"] = (self.pool.epoch.value, self.memory_id, self.key)
         self.pool.queues["thinker"].put((self.key, request))
+
+    def stream_audio(self):
+        if (not getattr(self.pool, "streaming_thinker", False) or self.closing
+                or not self.listening_turn or self.drafting):
+            return
+        base = self.count - len(self.frames)
+        if self.start < base:
+            return  # Rolling window changed. Final request owns the authoritative clip.
+        first = self.start - base
+        frames = list(self.frames)[first:self.processed-base]
+        needed = self.stream_offset + BLOCK + OVERLAP
+        if sum(map(len, frames)) < needed:
+            return
+        # Only send the new second plus the analysis-window overlap.
+        remaining = self.stream_offset
+        while remaining >= len(frames[0]):
+            remaining -= len(frames.pop(0))
+        samples = np.concatenate(frames)[remaining:remaining+BLOCK+OVERLAP].copy()
+        block = AudioBlock(self.stream_offset, samples, self.history.copy() if not self.stream_offset else [],
+                           dict(memory=self.notes, **self.profile) if not self.stream_offset else {})
+        self.pool.queues["thinker"].put((self.key, block))
+        self.stream_offset += BLOCK
 
     def turn(self, event):
         kind = event["type"]
@@ -332,6 +368,7 @@ class Call:
             self.processed += 1
             for event in events:
                 self.turn(event)
+            self.stream_audio()
             self.listen(token)
             self.send("tick", ms=round(seconds * 1000), backlog=self.count - self.processed, token=token)
             return
@@ -579,7 +616,8 @@ def run(args, test_directory=None):
             pass
         except BlockingIOError:
             raise SystemExit("Cadence is already running")
-    pool = Pool(args.atd_backend)
+    pool = Pool(args.atd_backend, getattr(args, "shared_encoding", False),
+                getattr(args, "streaming_thinker", False))
     pool.testing = test_directory is not None
     pool.memory = Service(pool, test_directory if pool.testing else HOME)
     try:
@@ -601,6 +639,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--atd-backend", choices=("torch", "mlx-bf16", "mlx-8bit", "mlx-4bit"),
                         default=DEFAULT_ATD, help="Turn detector backend (default %(default)s)")
+    parser.add_argument("--shared-encoding", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--streaming-thinker", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--test-memory", action="store_true", help="Use temporary memory for offline tests")

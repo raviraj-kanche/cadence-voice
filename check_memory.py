@@ -36,7 +36,10 @@ def manage(action="list", **kwargs):
 
 
 @contextmanager
-def server(directory):
+def server(directory, *flags):
+    if not flags:
+        flags = tuple(a for a in sys.argv[1:] if a in {"--shared-encoding", "--streaming-thinker",
+                                                        "--no-shared-encoding", "--no-streaming-thinker"})
     with socket.socket() as test:
         if not test.connect_ex(("127.0.0.1", 8765)):
             raise RuntimeError("Stop the existing Cadence server before the memory test")
@@ -45,9 +48,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from server import run,DEFAULT_ATD
 mp.set_start_method('spawn')
-run(SimpleNamespace(atd_backend=DEFAULT_ATD,check=False,no_browser=True),Path(sys.argv[1]))
+options = dict(shared_encoding="--shared-encoding" in sys.argv, streaming_thinker="--streaming-thinker" in sys.argv) if len(sys.argv)>2 else {}
+run(SimpleNamespace(atd_backend=DEFAULT_ATD,check=False,no_browser=True, **options),Path(sys.argv[1]))
 """
-    process = subprocess.Popen([sys.executable, "-c", command, directory],
+    process = subprocess.Popen([sys.executable, "-c", command, directory, *flags],
                                env=dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                                         TOKENIZERS_PARALLELISM="false"))
     try:
@@ -187,10 +191,12 @@ def check():
             assert "black" in reply
             before = manage()
             assert next(e for e in before if e["kind"] == "fact")["mentions"] == 1
+            prior_metrics = status()["encoding"]
             reply = asyncio.run(call("How do I like my coffee?", private=True))
             assert "black coffee" not in reply and manage() == before
             asyncio.run(call("Remember that my favorite planet is Jupiter.", private=True))
             assert manage() == before
+            assert status()["encoding"] == prior_metrics
             asyncio.run(call("Actually I prefer my coffee with oat milk now."))
             entries = manage()
             print(entries, flush=True)

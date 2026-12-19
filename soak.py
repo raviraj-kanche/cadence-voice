@@ -5,13 +5,14 @@ import json
 from pathlib import Path
 import statistics
 import time
+import numpy as np
 import urllib.request
 
 from websockets.asyncio.client import connect
 from benchmark import question
 
 
-async def replay(seconds=1800):
+async def replay(seconds=1800, output="soak.json"):
     with urllib.request.urlopen("http://127.0.0.1:8765/status") as status:
         initial = json.load(status)
         if not initial.get("test_memory"):
@@ -26,6 +27,8 @@ async def replay(seconds=1800):
     async with connect("ws://127.0.0.1:8765/call?memory=test", origin="http://127.0.0.1:8765") as ws:
         started = time.monotonic()
         frame = 0
+        speech_latency = []
+        last_speech = None
         previous = started
         scheduling_gaps = []
         played = []
@@ -57,7 +60,11 @@ async def replay(seconds=1800):
                 clip = (clip + 1) % len(clips)
             if now >= started + .335 + .32*frame:
                 size = 10240 if frame else 10720
-                await ws.send(bytes(audio[:size]).ljust(size, b"\0"))
+                packet = bytes(audio[:size]).ljust(size, b"\0")
+                voiced = np.flatnonzero(np.abs(np.frombuffer(packet, "<i2").astype(np.int32)) > 327)
+                if voiced.size:
+                    last_speech = started + .32 * frame + (.015 if frame else 0) + (voiced[-1]+1)/16000
+                await ws.send(packet)
                 del audio[:size]
                 frame += 1
                 if frame % 100 == 1:
@@ -108,6 +115,9 @@ async def replay(seconds=1800):
                     await ws.send(json.dumps(dict(type="playing",id=current,value=True)))
                 if not replies or replies[-1] != current:
                     replies.append(current)
+                    if last_speech is not None:
+                        speech_latency.append(round(1000*(arrival-last_speech)))
+                        last_speech = None
                 until = max(until,time.monotonic()) + len(base64.b64decode(event["pcm"]))/88200
                 if event["text"]:
                     played.append((until,current,event["index"],event["text"]))
@@ -134,6 +144,10 @@ async def replay(seconds=1800):
                       confirmation_to_flush_ms=flush_times, jobs_processed=info["jobs_processed"] - initial["jobs_processed"],
                       memory_failures=info["memory_failures"] - initial["memory_failures"],
                       atd_backend=info["atd_backend"], duration_s=seconds,
+                      encoding={k: round(v-initial["encoding"][k], 2) for k,v in info["encoding"].items()},
+                      shared_encoding=info["shared_encoding"], streaming_thinker=info["streaming_thinker"],
+                      median_speech_end_to_play_ms=statistics.median(speech_latency),
+                      speech_end_to_play_p95_ms=statistics.quantiles(speech_latency,n=20)[18],
                       frames_sent=frame, ticks=len(detector),
                       replies=len(replies), interrupted=interrupted,
                       playback_underruns_ms=underruns,
@@ -147,7 +161,7 @@ async def replay(seconds=1800):
         print(report)
         if report["memory_failures"] or not report["jobs_processed"]:
             raise RuntimeError("Memory processing failed during the replay")
-        Path("soak.json").write_text(json.dumps(report,indent=2)+"\n")
+        Path(output).write_text(json.dumps(report,indent=2)+"\n")
 
 
 if __name__ == "__main__":

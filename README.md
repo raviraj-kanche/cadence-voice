@@ -161,6 +161,24 @@ The MLX versions run in the same Python environment as Thinker and S2-Pro, each 
 
 Use `--atd-backend torch` to return to the previous PyTorch MPS BF16 detector. Setup retains its separate `.atd` environment. All four choices use the same voice, 320 ms frames, Fish turn rules and Cadence interruption thresholds.
 
+## Phase 6.4 Thinker options
+
+Both features are **opt-in**. The [Phase 6.4 replay](BENCHMARK.md) reused all 116 eligible encodings without playback gaps. Median synthesis reached 2.06× against a 2.2× release goal. For a trial with the native app, start the server with the flags below before opening Cadence. The next automatic launch uses the existing defaults.
+
+Cadence adapts the [MLX-Audio Fish streaming approach](https://github.com/Neywa-Labs/mlx-audio/blob/main/mlx_audio/stt/models/fish_omni/README.md) to its existing 4-bit Thinker. It uses the locally installed weights and needs no additional runtime or database migration.
+
+- **Shared encoding** lets a confirmed memory job use the reply’s audio features after checking the memory generation, call, turn and exact samples. An early hangup or cache miss falls back to processing the original audio. Private calls never submit memory jobs.
+- **Streaming Thinker** prepares one-second audio blocks and the language cache during speech. The final request checks the audio prefix, prompt and history. Resumed speech cancels a tentative draft. If streaming preparation fails, Cadence can process the complete utterance again before sending a reply.
+
+Stop the existing server first. To exercise both features or revert to the previous processing path, run one of these commands.
+
+```bash
+./start.sh --shared-encoding --streaming-thinker
+./start.sh --no-shared-encoding --no-streaming-thinker
+```
+
+Mix the switches to isolate either optimization. The local `/status` response includes the selected flags and cumulative `encoding` counts and timings in milliseconds. `shared_hits` and `shared_misses` count extraction reuse attempts. `stream_blocks`, `stream_hits`, `stream_resets` and `stream_fallbacks` measure incremental processing. `encode_ms` covers encoder work across replies and memory. `tail_ms` covers the encoder work remaining at draft time. These diagnostics omit private turns and reset on restart.
+
 ## Voice and controls
 
 The default voice uses [warm.wav](voices/warm.wav) and its [matching transcript](voices/warm.txt). The voice model receives a standard American English accent cue and a delivery cue for [everyday conversation](voices/everyday.wav), [gentle support](voices/gentle.wav), [playful replies](voices/playful.wav), or [clear instructions](voices/clear.wav). The first long gentle phrase can include a soft inhale. Pronunciation and expression can vary by sentence.
@@ -233,6 +251,8 @@ In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three wo
 | Early hangup | With the server stopped, run `.venv/bin/python check_memory.py --hangup`. | Checks immediate hangup, unload protection and persistence after restart with temporary memory. |
 | Memory restart test | Stop the server and run `.venv/bin/python check_memory.py --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |
 | Older preference | With the server stopped, run `.venv/bin/python check_memory.py --search`. | Verifies that a spoken question can retrieve a fact outside the five-note preload. |
+| Thinker comparison | With Cadence stopped, run `.venv/bin/python check_streaming.py`. | Measures time to first token after input on five synthetic clip lengths, with all four configurations. |
+| Voice comparison | With Cadence stopped, run `.venv/bin/python check_streaming.py --live`. | Runs four 78-second WebSocket comparisons with disposable databases. |
 | 30-minute replay | Start `./start.sh --test-memory --no-browser`, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |
 | Built-in audio | Start a real call in Chrome. Listen without speaking, say “mm-hmm” during a reply, then interrupt with a new question. | Check for self-triggering, unwanted stops, and how quickly the speakers actually go quiet. |
 

@@ -13,6 +13,7 @@ from collections import deque, namedtuple
 from pathlib import Path
 
 import numpy as np
+from thinker_stream import AudioBlock, FeatureSlot
 
 from reply_guard import ReplyGuard, prompt_history, voice_budget
 
@@ -129,6 +130,12 @@ class Detector:
 
 
 class Thinker:
+    shared = False
+
+    @staticmethod
+    def metric(name, value=1):
+        pass  # Replaced by the worker after warm-up.
+
     def __init__(self):
         import mlx.core as mx
         import mlx_lm.models
@@ -156,6 +163,8 @@ class Thinker:
         self.history.clear()
 
     def reset_context(self):
+        self.slot = FeatureSlot()
+        self.stream = None
         self.prepared = None
         self.history = {}
         self.summary = ""
@@ -196,17 +205,103 @@ class Thinker:
         self.history = {k:self.history[k] for k, _ in kept}
         return kept[::-1]
 
-    def reply(self, key, pcm, history, cancelled, limit=128, memory=None, searched=False,
-              tone="Natural", instructions="", length="Standard", expression="Expressive", extended=True):
-        from fish_mel import log_mel
+    def stream_block(self, key, block, cancelled):
+        from thinker_stream import TurnStream
+        mx = self.mx
+        if block.offset == 0:
+            self.stream = TurnStream(key, self.encoder)
+            self.stream.public = block.settings.get("memory") is not None
+        stream = self.stream
+        if stream is None or stream.key != key:
+            return
+        try:
+            elapsed = stream.append(block, cancelled)
+            if stream.public:
+                self.metric("stream_blocks")
+                self.metric("encode_ms", elapsed)
+            if not block.offset and (self.prepared is None or self.prepared[0] != key):
+                list(self.reply(key, None, block.history, cancelled, **block.settings))
+            if cancelled() or self.prepared is None:
+                raise InterruptedError
+            turn, head, clips, cache = self.prepared
+            if turn != key:
+                raise ValueError("Stale prompt")
+            # Keep one audio token for the final call, including exact block endings.
+            frames = (stream.parts[-1][:-1] if not stream.fed else
+                      mx.concatenate([stream.parts[-2][-1:], stream.parts[-1][:-1]]))
+            pads = np.full(len(frames), self.pad, dtype=head.dtype)
+            logits = self.model(mx.array(pads)[None], cache=cache, input_embeddings=frames[None])
+            mx.eval(logits[:, -1, :])
+            stream.fed += len(frames)
+            self.prepared = (key, np.concatenate([head, pads]), clips, cache)
+        except Exception as exc:
+            if stream.public:
+                self.metric("stream_resets")
+            self.stream = self.prepared = None
+            if not isinstance(exc, InterruptedError):
+                print("Streaming skipped", type(exc).__name__, flush=True)
 
+    def encode(self, key, pcm, cancelled, public):
+        from fish_mel import log_mel
+        start = time.perf_counter()
+        stream, self.stream = self.stream, None
+        features = None
+        if stream is not None and stream.key == key:
+            try:
+                features = stream.finish(pcm, cancelled)
+                self.mx.eval(features)
+                if public:
+                    self.metric("stream_hits")
+            except Exception:
+                self.prepared = None
+                if public:
+                    self.metric("stream_fallbacks")
+        if features is None and not cancelled():
+            features = self.encoder(self.mx.array(log_mel(pcm)))
+            self.mx.eval(features)
+        if public:
+            elapsed = (time.perf_counter() - start) * 1000
+            self.metric("encode_ms", elapsed)
+            self.metric("tail_ms", elapsed)
+        return features
+
+    def reply(self, key, pcm, history, cancelled, limit=128, **settings):
+        if pcm is None or self.stream is None or self.stream.key != key:
+            yield from self._reply(key, pcm, history, cancelled, limit, **settings)
+            return
+        # Cache updates are destructive. Retry once from the original audio only
+        # before publishing a phrase/tool, restoring any speculative evictions.
+        saved_history = self.history.copy()
+        saved_compactions = self.compactions.copy()
+        attempt = self._reply(key, pcm, history, cancelled, limit, **settings)
+        try:
+            first = next(attempt, None)
+        except Exception:
+            self.stream = self.prepared = None
+            self.slot = FeatureSlot()
+            self.history, self.compactions = saved_history, saved_compactions
+            if not cancelled():
+                if settings.get("memory") is not None:
+                    self.metric("stream_fallbacks")
+                yield from self._reply(key, pcm, history, cancelled, limit, **settings)
+            return
+        if first is not None:
+            yield first
+            yield from attempt
+
+    def _reply(self, key, pcm, history, cancelled, limit=128, memory=None, searched=False,
+              tone="Natural", instructions="", length="Standard", expression="Expressive", extended=True,
+              encoding_id=None):
         mx = self.mx
         preparing = pcm is None
         if preparing:
             self.prepared = None
         else:
-            features = self.encoder(mx.array(log_mel(pcm)))
-            mx.eval(features)
+            features = self.encode(key, pcm, cancelled, memory is not None)
+            if features is None or cancelled():
+                return
+            if self.shared and encoding_id is not None and memory is not None:
+                self.slot.save(encoding_id, pcm, features)
         messages = [dict(role="system", content=(
             "You are a conversational voice assistant. Answer the speaker directly. "
             "Listen for the speaker's mood. Talk like a close friend, with contractions, "
@@ -265,7 +360,7 @@ class Thinker:
             if answer:
                 messages.append(dict(role="assistant", content=answer))
         if preparing:
-            if not audio:
+            if not audio and self.stream is None:
                 return
             # Render the exact chat template up to the new audio, without
             # claiming any new caller samples or generating a reply.
@@ -343,8 +438,9 @@ class Thinker:
             full_head = ids
         if ready is not None:
             prefix_length, cache = ready
+            consumed = int(np.count_nonzero(ids[:prefix_length] == self.pad)) - sum(map(len, audio[:-1]))
             ids = ids[prefix_length:]
-            audio = audio[-1:]
+            audio = [audio[-1][consumed:]]
         else:
             cache = make_prompt_cache(self.model)
         if use_prefix and ready is None:
@@ -368,13 +464,14 @@ class Thinker:
                 for layer, state in zip(cache, states, strict=True):
                     layer.state = tree_map(lambda a: mx.array(a) if isinstance(a, mx.array) else a, state)
         mask = ids == self.pad
-        frames = mx.concatenate(audio)
-        if mask.sum() != len(frames):
+        frames = mx.concatenate(audio) if audio else None
+        if mask.sum() != (len(frames) if audio else 0):
             raise ValueError("Unexpected audio token count")
-        indices = np.clip(mask.cumsum() - 1, 0, len(frames) - 1)
         tokens = mx.array(ids)[None]
         embedding = self.model.language_model.model.embed_tokens(tokens)
-        embedding = mx.where(mx.array(mask)[None, :, None], frames[mx.array(indices)][None], embedding)
+        if audio:
+            indices = np.clip(mask.cumsum() - 1, 0, len(frames) - 1)
+            embedding = mx.where(mx.array(mask)[None, :, None], frames[mx.array(indices)][None], embedding)
         if prepare:
             # Yield Metal to the detector between bounded history batches.
             for offset in range(0, len(ids), 192):
@@ -414,11 +511,14 @@ class Thinker:
                     spoken = False
             yield token
 
-    def extract(self, pcm, subjects):
+    def extract(self, pcm, subjects, features=None):
         """Yield between decode steps so live turns can preempt this job."""
-        from fish_mel import log_mel
-        features = self.encoder(self.mx.array(log_mel(pcm)))
-        self.mx.eval(features)
+        if features is None:
+            from fish_mel import log_mel
+            start = time.perf_counter()
+            features = self.encoder(self.mx.array(log_mel(pcm)))
+            self.mx.eval(features)
+            self.metric("encode_ms", (time.perf_counter()-start)*1000)
         yield
         prompt = (
             'Summarize one conversation turn for local memory. Return only JSON, no markdown. '
@@ -485,6 +585,7 @@ def next_request(inbox, outbox, engine, detecting, epoch, synthesizing):
             job, task = jobs[0]
             if job[0] != epoch.value:
                 jobs.popleft()
+                task.close()
                 outbox.put(("record", job, None))
                 continue
             if detecting.is_set() or synthesizing.is_set():
@@ -503,7 +604,14 @@ def next_request(inbox, outbox, engine, detecting, epoch, synthesizing):
             if len(jobs) >= 8:
                 outbox.put(("record", key, None))
             else:
-                jobs.append((key, engine.extract(request["pcm"], request["subjects"])))
+                features = None
+                if engine.shared and key[0] == epoch.value:
+                    features = engine.slot.take(key[:3], request["pcm"])
+                    engine.metric("shared_hits" if features is not None else "shared_misses")
+                source = request["pcm"] if features is None else None
+                jobs.append((key, engine.extract(source, request["subjects"], features)))
+                source = None
+                features = request = None
         else:
             yield key, request
 
@@ -611,7 +719,7 @@ class Voice:
         decode(codes, final=True)
 
 
-def worker(role, inbox, outbox, generation, detecting, atd_backend, epoch, synthesizing):
+def worker(role, inbox, outbox, generation, detecting, atd_backend, epoch, synthesizing, shared=False):
     # Queues may remain open after an abrupt server exit. Release Metal
     # allocations even if the worker is blocked waiting for its next job.
     def watch_parent():
@@ -629,6 +737,9 @@ def worker(role, inbox, outbox, generation, detecting, atd_backend, epoch, synth
             clear_cache = mx.clear_cache
         engine = Detector(atd_backend) if role == "atd" else {"thinker": Thinker, "voice": Voice}[role]()
         clear_cache()
+        if role == "thinker":
+            engine.shared = shared
+            engine.metric = lambda name, value=1: outbox.put(("encoding", name, value))
         outbox.put(("ready", role, os.getpid()))
         requests = (next_request(inbox, outbox, engine, detecting, epoch, synthesizing)
                     if role == "thinker" else iter(inbox.get, None))
@@ -637,6 +748,11 @@ def worker(role, inbox, outbox, generation, detecting, atd_backend, epoch, synth
                 while role != "atd" and detecting.is_set() and key == generation.value:
                     time.sleep(.002)
                 return key != generation.value
+            if role == "thinker" and isinstance(request, str) and request == "release":
+                # FIFO: any confirmed extraction already owns its feature reference.
+                engine.slot = FeatureSlot()
+                engine.prepared = engine.stream = None
+                continue
             if request is None:
                 if role == "atd":
                     engine.reset()
@@ -655,6 +771,9 @@ def worker(role, inbox, outbox, generation, detecting, atd_backend, epoch, synth
             elif cancelled():
                 continue
             elif role == "thinker":
+                if isinstance(request, AudioBlock):
+                    engine.stream_block(key, request, cancelled)
+                    continue
                 pcm, history, *options = request
                 settings = options[0] if options else {}
                 limit = {"Brief": 128, "Standard": 384, "Detailed": 640}[settings.get("length", "Standard")]

@@ -2,9 +2,54 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
+## Phase 6.4 · December 19, 2026
+
+### Final 30-minute replay
+
+The [full replay](soak.json) ran with both flags enabled after the block-boundary fix. It completed 116 replies and 22 interruptions. All 5,624 frames returned detector ticks without a backlog or scheduling gaps. A separate simulated private call continued an interrupted story for eight phrases.
+
+| Measurement | Result | Goal |
+|---|---:|---:|
+| Worker memory, idle / peak | 27.5 / 31.1 GiB | <29 / <34 GiB |
+| Feature reuse | 116/116 | ≥95% |
+| Streamed blocks / fallbacks / resets | 232 / 0 / 0 | |
+| Median detector time (p95 96 ms) | 43 ms | <50 ms |
+| Median confirmation to simulated playback (p95 62 ms) | 2 ms | <250 ms |
+| Median speech end to simulated playback (p95 1,186 ms) | 1,093 ms | |
+| Median synthesis | **2.06×** | ≥2.2× |
+| Memory failures / playback underruns | 0 / 0 | 0 / 0 |
+
+Synthesis missed the release target. Both optimizations remain opt-in. The Mac reported battery power before the short comparisons and AC power during the long replay. Treat the long replay as an acceptance check. Power, generated wording and device load can affect throughput.
+
+### Isolated Thinker
+
+`check_streaming.py` used the same synthetic inputs and sampling seed on the 4-bit model in all four configurations. Each cell is one observation of milliseconds from submitting the final input to the first generated token. Streaming processed complete blocks in advance. The first configuration also paid cold shape costs. The 1-second input had no complete streaming block.
+
+| Configuration | 1 s | 5 s | 10 s | 20 s | 45 s | Median for 10–45 s |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 139 | 193 | 181 | 299 | 523 | 299 |
+| Shared | 60 | 132 | 181 | 275 | 505 | 275 |
+| Streaming | 61 | 55 | 54 | 56 | 57 | 56 |
+| Both | 60 | 54 | 54 | 56 | 59 | 56 |
+
+All 20 answers passed the arithmetic or capital-city check. The smallest cosine similarity between streamed and original features was 0.99583. The median long-input processing time fell by 80% comparing shared alone with both. Incremental execution shifts work earlier and incurs overhead. Cumulative encoder time over these five clips rose from 237 ms with sharing alone to 910 ms with both. This metric excludes language generation and synthesizing replies.
+
+### Short voice comparisons
+
+Four temporary servers replayed the same five prompts over 78 seconds each. All completed without memory failures or playback gaps. Each shared run reused 5/5 audio encodings. Each streaming run initially fell back once at a block boundary. The finalizer was subsequently updated to drain a complete last block before the partial tail.
+
+| Configuration | Median speech end to simulated playback | Median detector | Median synthesis |
+|---|---:|---:|---:|
+| Original | 1,099 ms | 42 ms | 2.17× |
+| Shared | 1,100 ms | 43 ms | 2.13× |
+| Streaming | 1,090 ms | 43 ms | 2.12× |
+| Both | 1,100 ms | 43 ms | 2.07× |
+
+Speech end uses the final synthetic sample above 1% amplitude on the microphone timeline. Playback starts at the first audio packet received by the simulated client. This includes packetization and the pause for turn confirmation. Speaker and device latency are excluded. The short runs show little difference in this measure and do not establish a synthesis speedup.
+
 ## Phase 6.3 memory policy · December 19, 2026
 
-The [30-minute replay](soak.json) used disposable memory, synthetic speech and simulated playback. All 5,624 frames returned detector ticks. The run produced 116 replies with 21 interruptions, no scheduling gaps, no queued detector frames, no playback underruns and no failures in 116 memory jobs.
+The Phase 6.3 replay used disposable memory, synthetic speech and simulated playback. All 5,624 frames returned detector ticks. The run produced 116 replies with 21 interruptions, no scheduling gaps, no queued detector frames, no playback underruns and no failures in 116 memory jobs.
 
 | Metric | Observed | Goal |
 |---|---:|---:|
