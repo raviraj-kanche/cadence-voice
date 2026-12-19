@@ -227,8 +227,8 @@ class Call:
         self.audio = pcm
         self.generate()
 
-    def generate(self, searched=False):
-        request = (self.audio, self.history.copy())
+    def generate(self, searched=False, prepare=False):
+        request = (None if prepare else self.audio, self.history.copy())
         if self.notes is not None or self.profile:
             request += (dict(memory=self.notes, searched=searched, **self.profile),)
         self.pool.queues["thinker"].put((self.key, request))
@@ -241,6 +241,9 @@ class Call:
             self.discarded += int(self.drafting and not self.committed)
             self.cancel()
             self.flush_start = time.monotonic() if was_playing else None
+            if self.history:
+                # Prepare only completed exchanges while the caller is speaking.
+                self.generate(prepare=True)
             self.listening_turn = True
             self.start = max(0, event["start_ms"] // 320 - 1)
         elif kind == "resumed":

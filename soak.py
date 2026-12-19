@@ -33,6 +33,7 @@ async def replay(seconds=1800):
         flush_times, contexts, summaries = [], [], 0
         replies, speeds, detector, pending, latency, memory = [], [], [], [], [], []
         interrupted = 0
+        underruns = []
         until = started
         next_clip = 1
         clip = 0
@@ -95,8 +96,13 @@ async def replay(seconds=1800):
                 speeds.append(event["value"])
             elif kind == "latency":
                 latency.append(event["ms"])
+                if len(latency) % 10 == 0:
+                    print("Recent latency ms", latency[-10:], "underruns", len(underruns), flush=True)
             elif kind == "audio":
                 current = event["id"]
+                arrival = time.monotonic()
+                if replies and replies[-1] == current and arrival > until:
+                    underruns.append(round((arrival-until)*1000, 1))
                 if not playing:
                     playing = True
                     await ws.send(json.dumps(dict(type="playing",id=current,value=True)))
@@ -130,6 +136,8 @@ async def replay(seconds=1800):
                       atd_backend=info["atd_backend"], duration_s=seconds,
                       frames_sent=frame, ticks=len(detector),
                       replies=len(replies), interrupted=interrupted,
+                      playback_underruns_ms=underruns,
+                      turn_to_play_p95_ms=statistics.quantiles(latency,n=20)[18],
                       median_turn_to_play_ms=statistics.median(latency),
                       median_detector_ms=statistics.median(detector),
                       detector_p95_ms=statistics.quantiles(detector,n=20)[18],

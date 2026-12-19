@@ -13,26 +13,7 @@ checkout() {
 checkout https://github.com/gafiatulin/fish-speech-mlx.git vendor/speech b0c8e534960b18cd40688a85f852a6cb56af066d
 checkout https://github.com/fishaudio/fish-realtime.git vendor/realtime 77c02fe7700a3cb8cfcd1a04fc7c3d2ada083429
 # Add cooperative cancellation at each codec frame in the pinned S2-Pro port.
-python3 - <<'PY'
-from pathlib import Path
-p = Path("vendor/speech/fish_speech_mlx/generate.py")
-code = p.read_text()
-if "cancelled=None," not in code:
-    code = code.replace("text_token_count: Optional[int] = None,", "text_token_count: Optional[int] = None,\n             cancelled=None,")
-    code = code.replace("for step in range(max_new_tokens):", "for step in range(max_new_tokens):\n        if cancelled and cancelled():\n            break")
-    assert "if cancelled and cancelled()" in code and "cancelled=None," in code
-if "on_frames=None," not in code:
-    code = code.replace("cancelled=None,", "cancelled=None, on_frames=None,")
-    code = code.replace("        n_generated += 1", """        n_generated += 1
-        if on_frames and (n_generated == 12 or n_generated % 36 == 0):
-            on_frames(out_codes[1:, :n_generated])""")
-    assert "on_frames(out_codes" in code
-# Keep the first two chunks equal so the second can arrive before the
-# first runs out. Increase the stride as the playback buffer fills.
-code = code.replace("(n_generated == 12 or n_generated % 36 == 0)",
-                    "(n_generated in (16, 32, 52) or (n_generated >= 76 and (n_generated - 76) % 28 == 0))")
-p.write_text(code)
-PY
+python3 patch_speech.py
 [[ -x .venv/bin/python ]] || uv venv --python 3.12 .venv
 [[ -x .atd/bin/python ]] || uv venv --python 3.12 .atd
 uv pip install --python .venv/bin/python 'mlx==0.32.4' 'mlx-lm==0.32.2' 'transformers==5.19.0' -e ./vendor/speech fastapi uvicorn websockets scipy soundfile

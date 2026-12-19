@@ -178,7 +178,9 @@ The server allows one listening sound per open turn with about 30 seconds betwee
 
 ## Performance on Apple Silicon
 
-The [Phase 6 replay](BENCHMARK.md) ran for 30 minutes with 116 replies, 23 interruptions and zero memory failures. Worker memory peaked at 31.1 GiB. Median detection was 40 ms and synthesis ran at 2.21× real time. Median confirmation to simulated playback was **593 ms**, above the 250 ms goal. The short replay took 673 ms from caller onset to cancellation.
+The [Phase 6 latency replay](BENCHMARK.md) ran for 30 minutes with 116 replies, 23 interruptions, no playback underruns and zero memory failures. The median delay from turn confirmation to simulated playback dropped from 593 ms to **2 ms** (95th percentile 237 ms). Cadence often has audio buffered by confirmation. These figures exclude turn detection and speaker output latency. Worker memory peaked at 31.4 GiB. Median detection was 40 ms and synthesis ran at 2.20× real time.
+
+For an existing Phase 6 checkout, run `python3 patch_speech.py` once and restart the engine to apply the smaller opening packets. Fresh installs include this step.
 
 Phase 4 measured **27.6 GiB idle** across the three Fish workers. The 15-minute memory replay completed 58 background jobs with no failures, 41 ms median detection, 2.20× median synthesis and 31.0 GiB peak worker memory. The Python server and MiniLM are outside the worker totals.
 

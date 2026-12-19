@@ -118,6 +118,46 @@ class ReviewTests(TestCase):
 
 
 class ConversationTests(TestCase):
+    def test_prepared_history_is_single_use_and_matches_audio_and_text(self):
+        thinker = Thinker.__new__(Thinker)
+        clip = np.zeros(3)
+        cache = object()
+        entry = (9, np.array([2, 3]), (clip,), cache)
+        for key, ids, previous in [(8, [2, 3], clip), (9, [2, 4], clip),
+                                   (9, [2, 3], clip.copy()), (9, [2], clip)]:
+            thinker.prepared = entry
+            self.assertIsNone(thinker.take_prepared(key, ids, [previous, clip]))
+            self.assertIsNone(thinker.prepared)
+        thinker.prepared = entry
+        self.assertEqual(thinker.take_prepared(9, [2, 3, 4], [clip, clip]), (2, cache))
+        self.assertIsNone(thinker.take_prepared(9, [2, 3, 4], [clip, clip]))
+        thinker.prepared = entry
+        thinker.reset_context()
+        self.assertIsNone(thinker.prepared)
+
+    def test_prepare_does_not_commit_or_compact_history(self):
+        thinker = Thinker.__new__(Thinker)
+        thinker.reset_context()
+        thinker.tokenizer = SimpleNamespace(encode=lambda text, **kw: [1])
+        thinker.history = {i: np.zeros(8) for i in range(13)}
+        turns = [(i, "Heard") for i in range(13)]
+        self.assertEqual(thinker.recent(turns, True, preview=True), turns[1:])
+        self.assertEqual(len(thinker.history), 13)
+        self.assertFalse(thinker.compactions)
+        pool = SimpleNamespace(version=SimpleNamespace(value=0),
+                               queues={r: Queue() for r in ("thinker", "atd", "voice")})
+        call = Call(pool)
+        queue = pool.queues["thinker"]
+        queue.get_nowait()
+        call.history = turns
+        call.turn(dict(type="turn_start", start_ms=0))
+        key, request = queue.get_nowait()
+        self.assertEqual(key, call.key)
+        self.assertIsNone(request[0])
+        self.assertEqual(request[1], turns)
+        self.assertFalse(call.drafting or call.committed or call.finished)
+        self.assertTrue(pool.queues["voice"].empty())
+
     def test_voice_transitions_are_bounded(self):
         samples = ["[playful] Joke.", "Another.", "[excited] Yay!", "[empathy] Oh.", "[story] Last."]
         cues = list(voiced_phrases(samples))

@@ -2,9 +2,25 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
-## Phase 6 · December 18, 2026
+## Phase 6 latency update · December 18, 2026
 
-The [30-minute replay](soak.json) used synthetic caller audio, simulated playback and temporary memory. All 5,624 frames returned detector results. The replay completed 116 replies, 23 interruptions and 116 memory jobs, with zero memory failures, scheduling gaps or queued frames. Recent context reached 12 exchanges. The Thinker reported an earlier brief on 99 replies. Two previous runs ended when the detector backlog exceeded three seconds. The first coincided with host sleep. The final run used `caffeinate -di .venv/bin/python soak.py`. The harness now reports scheduler stalls over one second and pauses its synthetic clock across them.
+The [repeat replay](soak.json) used the same five synthetic questions and 30-minute schedule, temporary memory, Natural pauses, Expressive delivery and the Warm reference. All 5,624 frames returned results. There were 116 replies, 23 interruptions, 116 memory jobs, zero memory failures, zero scheduling gaps and zero simulated playback underruns. Context reached 12 exchanges and 99 replies reported a rolling brief.
+
+| Metric | Initial Phase 6 | Updated |
+|---|---:|---:|
+| Median confirmation to simulated playback | 593 ms | 2 ms |
+| 95th percentile confirmation to simulated playback | Unmeasured | 237 ms |
+| Median detector time | 40 ms | 40 ms |
+| 95th percentile detector time | 51 ms | 84 ms |
+| Maximum queued detector frames | 0 | 0 |
+| Median synthesis speed | 2.21× | 2.20× |
+| Peak worker memory | 31.1 GiB | 31.4 GiB |
+
+The Thinker now prepares earlier exchanges while the caller speaks. S2-Pro releases the first six codec frames together, down from sixteen. Cadence still waits for confirmed turn end before releasing audio. The median reflects how quickly the simulated client acknowledges audio that is often ready at confirmation. It excludes the time from the last spoken word until confirmation and physical speaker latency. The detector’s slower tail stayed below the 320 ms frame duration at the 95th percentile. Real calls can vary with prompt length, memory searches and interruptions.
+
+## Initial Phase 6 · December 18, 2026
+
+The 30-minute replay at commit `125be55` used synthetic caller audio, simulated playback and temporary memory. All 5,624 frames returned detector results. The replay completed 116 replies, 23 interruptions and 116 memory jobs, with zero memory failures, scheduling gaps or queued frames. Recent context reached 12 exchanges. The Thinker reported an earlier brief on 99 replies. Two previous runs ended when the detector backlog exceeded three seconds. The first coincided with host sleep. The final run used `caffeinate -di .venv/bin/python soak.py`. The harness now reports scheduler stalls over one second and pauses its synthetic clock across them.
 
 | Measurement | Observed | Goal |
 |---|---:|---:|

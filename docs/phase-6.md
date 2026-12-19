@@ -16,6 +16,14 @@ The Thinker can change delivery twice after the opening cue. S2-Pro receives a d
 
 Extended context keeps the latest exchanges that fit an estimated 3,072-token history budget, up to twelve. The current request is separate. The Thinker updates a short rolling brief in idle time. It can lag or omit details under load. Turning Extended context off limits history to five exchanges without a brief. Only completed assistant phrases acknowledged by the player count toward story progress. Clear and hangup discard the temporary context, including in private calls.
 
+## Reducing first reply latency
+
+When Fish recognizes a new turn, the Thinker prepares the history while the caller speaks. This pass produces no text, saves no memory and leaves earlier exchanges intact. At drafting time it reuses the prepared state once, only if the turn, token prefix and earlier audio features still match. Otherwise it processes the full prompt. Clear, hangup and memory invalidation reset this state.
+
+S2-Pro sends six codec frames initially, followed by another six. Packet sizes grow as playback gains a buffer. The voice reference, turn confirmation rules and 12-turn context limit stay the same. Existing installations can apply the streaming change offline with `python3 patch_speech.py` from the project root and a server restart. Fresh installations run it during setup.
+
+The replay measures confirmation to a simulated player’s acknowledgment. If audio is already waiting at confirmation, this measures mostly the local message round trip. It excludes the pause at the end of speech, device scheduling and time until a listener hears the first word.
+
 ## After a call
 
 Open Memory to compare up to 50 suggested pairs at a time. The review list uses stored MiniLM vectors. Similarity can be high for opposite preferences. Check the meaning before merging. The editor starts with the newer text and keeps its topic. A merge checks both revisions, embeds the replacement and removes the second fact in one transaction. Keep Both and Dismiss leave both facts intact. Changing either fact makes the pair eligible again. Turn off Memory suggestions in Settings to skip loading the list.
