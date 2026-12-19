@@ -33,6 +33,31 @@ class Storage(unittest.TestCase):
         self.store = Store(self.path, embed)
         self.addCleanup(lambda: self.store.db.close())
 
+    def test_name_survives_recency_and_unrelated_search(self):
+        self.store.record("intro", output({"user_name": "Jo"}))
+        for n in range(8):
+            self.store.record(str(n), output({f"hobby {n}": f"Plays game {n}"}))
+        self.store.record("last", output({"pet_name": "Milo", "assistant_name": "Alex"}))
+        self.store.db.close()
+        self.store = Store(self.path, embed)
+        self.assertEqual(self.store.open()[0], "Caller name: Jo")
+        self.assertEqual(len(self.store.recall()), 5)
+        self.assertTrue(any("call:" in x for x in self.store.recall()))
+        self.assertEqual(self.store.recall("coffee")[0], "Caller name: Jo")
+        self.assertEqual(self.store.recall("my name"), ["Caller name: Jo"])
+
+    def test_name_correction_lookup_and_forget(self):
+        self.store.record("intro", output({"name": "Jo", "pet_name": "Bear"}))
+        self.store.record("later", output({"caller name": "Sam"}))
+        self.store.record("lookup", output({"name": "Sam"}, rename=True), lookup=True)
+        self.assertEqual(self.store.recall("name"), ["Caller name: Jo"])
+        self.store.record("later", output({"preferred_name": "Kai"}, rename=True))
+        self.assertEqual(self.store.recall("name"), ["Caller name: Kai"])
+        self.assertTrue(self.store.forget("my name"))
+        self.assertEqual(self.store.recall("name"), [])
+        self.assertNotIn("Kai", str(self.store.recall()))
+        self.assertIn("Bear", str(self.store.items()))
+
     def test_permissions_restart_and_correction(self):
         self.store.record("A", output({"coffee": "Prefers black coffee"}))
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o700)

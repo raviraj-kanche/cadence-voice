@@ -51,7 +51,17 @@ def clean(value, limit=300):
 def subject(label):
     label = " ".join(label.lower().replace("_", " ").replace("-", " ").split())
     label = re.sub(r"^(?:my |user |preferred |preference for )+", "", label)
-    return re.sub(r" preferences?$", "", label) or "preference"
+    label = re.sub(r" preferences?$", "", label) or "preference"
+    if label in {"caller name", "speaker name", "user's name", "display name", "what to call me"}:
+        return "name"
+    return label
+
+
+def name_query(query):
+    return subject(query.strip(" .?!")) in {
+        "name", "first name", "what is my name", "what's my name", "who am i",
+        "what do you call me", "what should you call me",
+    }
 
 
 class Store:
@@ -179,18 +189,29 @@ class Store:
             "SELECT topic FROM memories WHERE kind='fact' ORDER BY updated DESC LIMIT 24")]
 
     def recall(self, query=""):
+        # Identity must survive recency eviction and unrelated semantic searches.
+        # Never infer it from a summary, a contact, or the assistant's name.
+        caller = self.db.execute(
+            "SELECT text FROM memories WHERE kind='fact' AND topic='name'").fetchone()
+        pinned = ["Caller name: " + caller["text"]] if caller else []
+        if name_query(query):
+            return pinned
         if not query or query.lower().strip(" .?!") in ("all", "me", "everything", "about me"):
             recent = "SELECT * FROM memories WHERE kind=? ORDER BY updated DESC LIMIT 5"
             facts = self.db.execute(recent, ("fact",)).fetchall()
             summaries = self.db.execute(recent, ("summary",)).fetchall()
-            rows = facts[:4] + summaries[:max(1, 5-len(facts))] + facts[4:5]
+            facts = [r for r in facts if subject(r["topic"]) != "name"]
+            # Keep the recent summary slot even when the name is old.
+            slots = 4 - len(pinned)
+            rows = facts[:slots] + summaries[:max(1, slots+1-len(facts))] + facts[slots:]
         else:
             vec = self.embed(clean(query))
             scored = [(float(vec @ np.frombuffer(r["vector"], np.float32)), r)
                       for r in self.db.execute("SELECT * FROM memories ORDER BY updated DESC")]
             rows = [r for score, r in sorted(scored, key=lambda x: -x[0]) if score >= .32]
-        return [(r["topic"] + ": " + r["text"])[:180] if r["kind"] == "fact"
-                else r["updated"][:10] + " call: " + r["text"][-180:] for r in rows[:5]]
+            rows = [r for r in rows if r["kind"] != "fact" or subject(r["topic"]) != "name"]
+        return pinned + [(r["topic"] + ": " + r["text"])[:180] if r["kind"] == "fact"
+                else r["updated"][:10] + " call: " + r["text"][-180:] for r in rows[:5-len(pinned)]]
 
     def _put(self, kind, topic, text):
         now = datetime.now(timezone.utc).isoformat()
@@ -217,6 +238,10 @@ class Store:
                 raise ValueError("Unknown action")
 
     def forget(self, query):
+        if subject(clean(query).strip(" .?!")) == "name":
+            with self.db:
+                return bool(self.db.execute(
+                    "DELETE FROM memories WHERE kind='fact' AND topic='name'").rowcount)
         # Only delete a single unambiguous fact with a matching subject.
         words = set(re.findall(r"\w+", clean(query).lower())) - {
             "my", "the", "user", "a", "i", "me", "about", "preference", "favorite", "preferred"}
@@ -244,6 +269,13 @@ class Store:
             entries = [(subject(clean(k, 60)), clean(v, 180))
                        for k, v in facts.items() if not AFFECT.search(k.replace("_", " "))]
             entries = [(k, v) for k, v in entries if not AFFECT.search(v)]
+            # Recall questions are never evidence for a name change. Require
+            # an explicit correction to replace an existing name.
+            if lookup or (data.get("rename") is not True and self.db.execute(
+                    "SELECT 1 FROM memories WHERE kind='fact' AND topic='name'").fetchone()):
+                entries = [(k, v) for k, v in entries if k != "name"]
+            if lookup and not entries:
+                return []
             # Keep factual values in one place so correcting or deleting a
             # fact cannot resurrect it through a duplicate summary.
             summary = ("Updated personal details." if entries else data.get("summary", ""))
@@ -256,7 +288,7 @@ class Store:
             for key, text in entries:
                 old = self.db.execute("SELECT topic FROM memories WHERE kind='fact' AND text=? COLLATE NOCASE",
                                       (text,)).fetchone()
-                if old and key != old[0]:
+                if old and key != old[0] and "name" not in (key, old[0]):
                     exists = self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?",
                                              (key,)).fetchone()
                     if not exists:
