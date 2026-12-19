@@ -109,7 +109,10 @@ class Pool:
                     memory_warning=self.memory.warning if self.memory else "",
                     last_memory_failure=self.memory.last_failure if self.memory else "",
                     jobs_pending=self.memory.pending if self.memory else 0,
-                    jobs_processed=self.memory.saved if self.memory else 0,
+                    jobs_processed=self.memory.processed if self.memory else 0,
+                    jobs_saved=self.memory.saved if self.memory else 0,
+                    jobs_skipped=self.memory.skipped if self.memory else 0,
+                    memory_status=self.memory.status if self.memory else "",
                     memory_failures=self.memory.failures if self.memory else 0,
                     atd_backend=self.atd_backend, ready=sorted(self.ready), error=self.failure, memory=round(total, 1),
                     peak=round(self.peak, 1), workers={k: round(v/1024**3, 1) for k,v in sizes.items()})
@@ -177,6 +180,7 @@ class Call:
         self.frames = deque(maxlen=190)
         self.count = self.processed = 0
         self.start = 0
+        self.closing = False
         self.playing = False
         self.cancel()
         for role in ("atd", "thinker"):
@@ -225,7 +229,8 @@ class Call:
         offset = self.count - len(frames)
         pcm = np.concatenate(frames[max(0, self.start - offset):self.processed - offset])
         self.audio = pcm
-        self.generate()
+        if not self.closing:
+            self.generate()
 
     def generate(self, searched=False, prepare=False):
         request = (None if prepare else self.audio, self.history.copy())
@@ -241,7 +246,7 @@ class Call:
             self.discarded += int(self.drafting and not self.committed)
             self.cancel()
             self.flush_start = time.monotonic() if was_playing else None
-            if self.history:
+            if self.history and not self.closing:
                 # Prepare only completed exchanges while the caller is speaking.
                 self.generate(prepare=True)
             self.listening_turn = True
@@ -249,6 +254,7 @@ class Call:
         elif kind == "resumed":
             self.discarded += int(self.drafting and not self.committed)
             self.cancel()
+            self.listening_turn = True
         elif kind == "eager" and not self.drafting:
             self.draft()
         elif kind == "turn_end":
@@ -257,6 +263,9 @@ class Call:
                 self.draft()
             self.committed = True
             self.ended = time.monotonic()
+            if self.closing:
+                self.finish_memory()
+                return
             if self.command:
                 self.pool.memory.spawn(self.pool.memory.command(self, self.key))
             self.send("thinking")
@@ -264,6 +273,27 @@ class Call:
                 self.play(phrase, samples)
             self.buffer.clear()
             self.check_done()
+
+    async def finish_call(self):
+        # Drain frames already received and let Fish confirm the final pause.
+        # Never save an unconfirmed draft, or generate a new spoken reply.
+        self.closing = True
+        try:
+            if self.notes is not None and self.count:
+                async with asyncio.timeout(3):
+                    for i in range(9):
+                        while self.processed < self.count:
+                            await asyncio.sleep(.01)
+                        if self.committed or not (self.listening_turn or self.drafting):
+                            break
+                        if i < 8:
+                            self.feed(bytes(10240))
+                    if not self.committed and (self.drafting or self.listening_turn):
+                        self.pool.memory.last_result = "Skipped · incomplete turn"
+        except TimeoutError:
+            self.pool.memory.warn("record", TimeoutError())
+        finally:
+            self.cancel()
 
     def listen(self, token):
         # Only in a brief pause inside an open turn, never at an eager boundary.
@@ -418,7 +448,7 @@ def serve(pool, no_browser=False):
         finally:
             # Flush confirmed turns on a graceful stop, without indefinitely
             # blocking shutdown when the worker has failed.
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 60
             while pool.memory.pending and not pool.failure and time.monotonic() < deadline:
                 await asyncio.sleep(.05)
             task.cancel()
@@ -453,6 +483,8 @@ def serve(pool, no_browser=False):
             raise HTTPException(403)
         if pool.call or pool.stopping:
             raise HTTPException(409)
+        if pool.memory.pending:
+            raise HTTPException(409, "Memory is still saving. Wait before unloading.")
         pool.stopping = True
         asyncio.get_running_loop().call_later(.25, os.kill, os.getpid(), signal.SIGTERM)
         return {"stopping": True}
@@ -500,10 +532,12 @@ def serve(pool, no_browser=False):
             await ws.close(1011, str(exc)[:100])
         finally:
             task.cancel()
-            call.cancel()
-            pool.call = None
-            for role in ("atd", "thinker", "voice"):
-                pool.queues[role].put((0, None))
+            try:
+                await call.finish_call()
+            finally:
+                pool.call = None
+                for role in ("atd", "thinker", "voice"):
+                    pool.queues[role].put((0, None))
 
     # Uvicorn replays SIGTERM after shutdown. Unwind the caller's finally
     # blocks so SQLite, multiprocessing and disposable directories close.

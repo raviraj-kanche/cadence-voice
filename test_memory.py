@@ -1,7 +1,9 @@
 """Memory tests use temporary SQLite files and no model weights."""
 from fastapi import FastAPI, HTTPException
 from fastapi.requests import Request
+import asyncio
 import json
+import sqlite3
 from pathlib import Path
 from queue import Queue
 import tempfile
@@ -32,6 +34,41 @@ class Storage(unittest.TestCase):
         self.path = Path(directory.name) / "Cadence"
         self.store = Store(self.path, embed)
         self.addCleanup(lambda: self.store.db.close())
+
+    def test_partial_fact_and_no_op(self):
+        result = self.store.record("a", output({"music":"Likes jazz", "bad":"long word "*24}, topic=10))
+        self.assertEqual((result.facts, result.summary, result.rejected), (1, True, 1))
+        self.assertIn("Likes jazz", str(self.store.items()))
+        before = self.store.items()
+        duplicate = self.store.record("b", output({"music":"Likes jazz"}))
+        self.assertFalse(duplicate.facts or duplicate.summary)
+        self.store.record("c", output({"hobby":"Plays chess", "secret":"password"}))
+        self.store.record("d", output({"hobby":"Plays chess", "bad":None}).replace("false","true"))
+        self.assertEqual(self.store.items(), before)
+
+    def test_verification_failure_rolls_back(self):
+        self.store.db.execute("""CREATE TRIGGER ignore_summary BEFORE INSERT ON memories
+            WHEN NEW.kind='summary' BEGIN SELECT RAISE(IGNORE); END""")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.record("a", output({"music":"Likes jazz"}))
+        self.assertEqual(self.store.items(), [])
+
+    def test_correction_requires_explicit_related_target(self):
+        self.store.record("a", output({"coffee":"Black coffee", "name":"Jo"}))
+        self.store.record("b", output({"morning drink":"Coffee with milk"}, replaces="coffee"))
+        self.assertNotIn("Black coffee", str(self.store.items()))
+        self.store.record("c", output({"sport":"Likes tennis"}, replaces="coffee"))
+        self.store.record("d", output({"pet":"Cat named Jo"}, replaces="name"))
+        self.assertIn("Coffee with milk", str(self.store.items()))
+        self.assertEqual(self.store.recall("name"), ["Caller name: Jo"])
+
+    def test_old_topic_with_poor_embedding(self):
+        self.store.record("a", output({"tea":"Likes jasmine"}))
+        for i in range(8):
+            self.store.record(str(i), output({f"hobby {i}":"Ocean game " + str(i)}))
+        self.store._embed = lambda text: np.array([1.,0.,0.], np.float32)
+        self.assertNotIn("jasmine", str(self.store.recall()))
+        self.assertIn("jasmine", self.store.recall("my tea preference")[0])
 
     def test_name_survives_recency_and_unrelated_search(self):
         self.store.record("intro", output({"user_name": "Jo"}))
@@ -128,6 +165,44 @@ class Controller(unittest.IsolatedAsyncioTestCase):
 
     def enable(self):
         self.call.notes, self.call.subjects, self.call.memory_id = [], [], "A"
+
+    async def test_verified_job_counts(self):
+        from unittest.mock import patch
+        self.enable()
+        job = (0, "A", self.call.key, False)
+        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+            for value, expected in [(output(), "Skipped"), (output({"tea":"Likes tea"}), "Saved"),
+                                    (output({"tea":"Likes tea"}), "Skipped"),
+                                    (output(summary="A story"), "Saved"), ("{", "Failed")]:
+                self.service.pending += 1
+                self.assertEqual(self.service.status, "Saving…")
+                await self.service.record(job, value)
+                self.assertTrue(self.service.status.startswith(expected))
+        self.assertEqual((self.service.processed,self.service.saved,self.service.skipped,self.service.failures),
+                         (5,2,2,1))
+
+    async def test_hangup_drains_final_detector_turn_without_speaking(self):
+        self.enable()
+        c = self.call
+        c.feed(bytes(10720))
+        c.receive("events",c.session,[dict(type="turn_start",start_ms=0)],"speech",.02)
+        async def detector():
+            for i, kind in enumerate(("eager","turn_end")):
+                while c.count < i+2:
+                    await asyncio.sleep(.001)
+                c.receive("events",c.session,[dict(type=kind)],"silent",.02)
+        await asyncio.gather(c.finish_call(), detector())
+        _, request = self.queue.get_nowait()
+        self.assertIsInstance(request, dict)
+        self.assertEqual(self.service.pending, 1)
+        self.assertTrue(self.queue.empty())
+        self.assertTrue(self.pool.queues["voice"].empty())
+
+    async def test_private_disconnect_does_not_submit(self):
+        self.call.feed(bytes(10720))
+        await self.call.finish_call()
+        self.assertTrue(self.queue.empty())
+        self.assertIsNone(self.service.db.store)
 
     def test_extraction_retries_only_invalid_json(self):
         from unittest.mock import Mock, patch

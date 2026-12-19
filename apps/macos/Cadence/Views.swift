@@ -64,7 +64,11 @@ struct Root: View {
                 if session.engine.snapshot?.test_memory == true { Text("Temporary test memory").foregroundStyle(.orange) }
                 if !session.privateCall, let info = session.engine.snapshot {
                     if !info.memory_warning.isEmpty { Text(info.memory_warning).foregroundStyle(.orange) }
-                    if info.jobs_pending > 0 { Text("Updating memory…").foregroundStyle(.secondary) }
+                    if !info.saveLabel.isEmpty {
+                        Label("Memory · \(info.saveLabel)", systemImage: info.jobs_pending > 0 ? "clock" : "brain")
+                            .font(.callout)
+                            .foregroundStyle(info.saveLabel == "Failed" ? Color.orange : Color.secondary)
+                    }
                 }
                 switch session.page {
                 case .call: CallView(session:session)

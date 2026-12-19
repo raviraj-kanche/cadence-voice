@@ -234,6 +234,11 @@ class Thinker:
                                  "Call forget_memory only on explicit deletion requests. "
                                  "Use no preamble for tool calls. Never claim a write succeeded. ")
             messages[0]["content"] += memory_rules + "Notes: " + data
+        else:
+            messages[0]["content"] += (
+                " Saved memory is off for this call. Use only this conversation. "
+                "If asked to remember something, explain briefly that you can use it during this "
+                "call only. Never claim to have saved it or promise to remember it later.")
         if tone != "Natural" or instructions or length != "Standard":
             messages[0]["content"] += f" Style: {tone}. Reply length: {length}. {instructions}"
         audio = []
@@ -402,6 +407,8 @@ class Thinker:
             'Save just the name. Never use another person, the assistant, a guess or a recall question. '
             'Add top-level "rename":true only for an explicit name correction or request to change it. '
             'For corrections keep only the new value and reuse the existing key for the previous preference. '
+            'When correcting a single preference include top-level "replaces" with its exact old key. '
+            'Omit replaces for new facts, unrelated topics, or uncertain corrections. '
             'Existing keys (labels only): ' + json.dumps(subjects) + '. '
             'For secrets, identifying numbers, financial, medical, '
             'intimate or other sensitive topics return {"sensitive":true}. For memory searches and deletion '

@@ -1,6 +1,7 @@
 """Single-owner SQLite store. All operations run on one background thread."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import heapq
 import json
@@ -61,6 +62,21 @@ def name_query(query):
     return subject(query.strip(" .?!")) in {
         "name", "first name", "what is my name", "what's my name", "who am i",
         "what do you call me", "what should you call me",
+    }
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    facts: int = 0
+    summary: bool = False
+    rejected: int = 0
+    query: str = ""
+
+
+def search_words(text):
+    return set(re.findall(r"\w+", text.casefold())) - {
+        "my", "me", "the", "is", "for", "about", "what", "a", "i", "do", "you", "user",
+        "preference", "preferences", "favorite", "preferred", "likes", "prefers", "and", "of",
     }
 
 
@@ -179,14 +195,18 @@ class Store:
             self._embed = model
         return self._embed
 
-    def open(self):
+    def open(self, query=""):
         if self._embed is None:
             self.embed("call")
+        if query:
+            matches = self.recall(query)
+            if any(not note.startswith("Caller name: ") for note in matches):
+                return matches
         return self.recall()
 
     def subjects(self):
         return [r[0] for r in self.db.execute(
-            "SELECT topic FROM memories WHERE kind='fact' ORDER BY updated DESC LIMIT 24")]
+            "SELECT topic FROM memories WHERE kind='fact' ORDER BY updated DESC LIMIT 64")]
 
     def recall(self, query=""):
         # Identity must survive recency eviction and unrelated semantic searches.
@@ -206,10 +226,21 @@ class Store:
             rows = facts[:slots] + summaries[:max(1, slots+1-len(facts))] + facts[slots:]
         else:
             vec = self.embed(clean(query))
-            scored = [(float(vec @ np.frombuffer(r["vector"], np.float32)), r)
-                      for r in self.db.execute("SELECT * FROM memories ORDER BY updated DESC")]
-            rows = [r for score, r in sorted(scored, key=lambda x: -x[0]) if score >= .32]
-            rows = [r for r in rows if r["kind"] != "fact" or subject(r["topic"]) != "name"]
+            terms = search_words(query)
+            scored = []
+            for r in self.db.execute("SELECT * FROM memories ORDER BY updated DESC,id DESC"):
+                fact = r["kind"] == "fact"
+                if fact and subject(r["topic"]) == "name":
+                    continue
+                score = float(vec @ np.frombuffer(r["vector"], np.float32))
+                # Exact topic matches remain discoverable with weak embeddings.
+                if fact and terms and terms == search_words(r["topic"]):
+                    score = 2.
+                elif terms and terms <= search_words(r["text"]):
+                    score = max(score, .65) + (.15 if fact else 0)
+                if score >= .32:
+                    scored.append((score, r))
+            rows = [r for _, r in sorted(scored, key=lambda x: -x[0])]
         return pinned + [(r["topic"] + ": " + r["text"])[:180] if r["kind"] == "fact"
                 else r["updated"][:10] + " call: " + r["text"][-180:] for r in rows[:5-len(pinned)]]
 
@@ -254,38 +285,70 @@ class Store:
 
     def record(self, session, output, lookup=False):
         data = parse_extraction(output)
-        if not isinstance(data, dict) or data.get("sensitive") is not False:
-            return []
-        if BLOCK.search(json.dumps(data, ensure_ascii=False)):
-            return []
+        # Keep the whole-turn safety boundary, including across split fields.
+        if (not isinstance(data, dict) or data.get("sensitive") is not False
+                or BLOCK.search(json.dumps(data, ensure_ascii=False))):
+            return WriteResult()
         facts = data.get("facts", {})
         if not isinstance(facts, dict) or len(facts) > 4:
-            return []
-        if lookup and not facts:
-            return []
-        query = data.get("topic", "")
-        try:
-            query = clean(query, 100) if query else ""
-            entries = [(subject(clean(k, 60)), clean(v, 180))
-                       for k, v in facts.items() if not AFFECT.search(k.replace("_", " "))]
-            entries = [(k, v) for k, v in entries if not AFFECT.search(v)]
-            # Recall questions are never evidence for a name change. Require
-            # an explicit correction to replace an existing name.
-            if lookup or (data.get("rename") is not True and self.db.execute(
-                    "SELECT 1 FROM memories WHERE kind='fact' AND topic='name'").fetchone()):
-                entries = [(k, v) for k, v in entries if k != "name"]
-            if lookup and not entries:
-                return []
-            # Keep factual values in one place so correcting or deleting a
-            # fact cannot resurrect it through a duplicate summary.
-            summary = ("Updated personal details." if entries else data.get("summary", ""))
-            summary = clean(summary, 160) if summary else ""
+            return WriteResult()
+        entries = {}
+        rejected = 0
+        for label, value in facts.items():
+            try:
+                key, text = subject(clean(label, 60)), clean(value, 180)
+            except ValueError:
+                rejected += 1
+                continue
+            if AFFECT.search(key) or AFFECT.search(text):
+                rejected += 1
+                continue
+            if key == "name" and (lookup or (data.get("rename") is not True and
+                    self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic='name'").fetchone())):
+                rejected += 1
+                continue
+            entries[key] = text
+        # A correction can use a new label. Require an explicit, single
+        # existing target from the extraction, never a similarity-only guess.
+        target = data.get("replaces")
+        if len(entries) == 1 and isinstance(target, str) and target.strip() and not lookup:
+            key, text = next(iter(entries.items()))
+            old = subject(target)
+            if (old != key and "name" not in (old, key)
+                    and self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?", (old,)).fetchone()
+                    and not self.db.execute("SELECT 1 FROM memories WHERE kind='fact' AND topic=?", (key,)).fetchone()
+                    and search_words(old) & search_words(key + " " + text)):
+                entries = {old: text}
+
+        summary = ""
+        if entries:
+            summary = "Updated personal details."
+        elif not facts and not lookup and data.get("summary"):
+            try:
+                summary = clean(data["summary"], 160)
+            except ValueError:
+                rejected += 1
             if AFFECT.search(summary):
                 summary = ""
+                rejected += 1
+        if not entries and not summary:
+            return WriteResult(rejected=rejected)
+
+        try:
+            query = clean(data.get("topic"), 100)
         except ValueError:
-            return []
+            query = ""
+        written = {}
+
+        def save(kind, key, text):
+            row = self.db.execute("SELECT text FROM memories WHERE kind=? AND topic=?", (kind,key)).fetchone()
+            if row and row[0] == text:
+                return
+            self._put(kind, key, text)
+            written[kind, key] = text
+
         with self.db:
-            for key, text in entries:
+            for key, text in entries.items():
                 old = self.db.execute("SELECT topic FROM memories WHERE kind='fact' AND text=? COLLATE NOCASE",
                                       (text,)).fetchone()
                 if old and key != old[0] and "name" not in (key, old[0]):
@@ -293,18 +356,22 @@ class Store:
                                              (key,)).fetchone()
                     if not exists:
                         key = old[0]
-                self._put("fact", key, text)
+                save("fact", key, text)
             if entries:
                 self.deduplicate()
-            if summary:
+            if summary and (not entries or written):
                 row = self.db.execute("SELECT text FROM memories WHERE kind='summary' AND topic=?",
                                       (session,)).fetchone()
                 parts = row[0].split(" · ") if row else []
                 parts = [p for p in parts if p != summary] + [summary]
                 while len(" · ".join(parts)) > 480:
                     parts.pop(0)
-                self._put("summary", session, " · ".join(parts))
-        return self.recall(query) or self.recall()
+                save("summary", session, " · ".join(parts))
+            for pair, text in written.items():
+                row = self.db.execute("SELECT text,length(vector) FROM memories WHERE kind=? AND topic=?", pair).fetchone()
+                if not row or row[0] != text or not row[1]:
+                    raise sqlite3.IntegrityError("Memory write verification failed")
+        return WriteResult(sum(kind == "fact" for kind, _ in written), ("summary", session) in written, rejected, query)
 
 
 class Memory:
@@ -318,11 +385,11 @@ class Memory:
     async def run(self, operation, *args, epoch=None):
         def execute():
             if epoch is not None and epoch != self.epoch:
-                return ([], []) if operation == "record" else []
+                return None if operation == "record" else []
             if self.store is None:
                 self.store = Store(self.directory)
             result = getattr(self.store, operation)(*args)
-            if operation in ("record", "open"):
+            if operation == "open":
                 return result, self.store.subjects()
             return result
         return await asyncio.get_running_loop().run_in_executor(self.executor, execute)

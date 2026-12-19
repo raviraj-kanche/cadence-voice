@@ -10,6 +10,11 @@ struct Snapshot: Decodable, Sendable {
     var workers: [String: Double]
     var error, memory_warning, atd_backend: String
     var jobs_pending, jobs_processed: Int
+    var jobs_saved, jobs_skipped: Int?
+    var memory_status: String?
+    var saveLabel: String {
+        jobs_pending > 0 ? "Saving…" : memory_status ?? ""
+    }
     var loaded: Bool { ready.count == 3 && error.isEmpty }
 }
 
@@ -167,6 +172,14 @@ final class Engine {
     }
 
     private func unload() async throws {
+        // Keep the server alive while confirmed turns are being committed.
+        for _ in 0..<240 {
+            let state = try await api.status()
+            if state.jobs_pending == 0 { break }
+            transition = "Saving memory…"
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        transition = "Unloading…"
         _ = try await api.post("/native/unload", body: Data("{}".utf8))
         // The server removes the key after draining memory jobs and closing workers.
         let key = api.root.appendingPathComponent(".cadence-native")

@@ -3,6 +3,15 @@ import SwiftUI
 @main
 struct SessionCheck {
     @MainActor static func main() throws {
+        var state = Snapshot(service: "cadence", protocol: 5, busy: false, test_memory: false,
+                             ready: [], memory: 0, peak: 0, workers: [:], error: "", memory_warning: "",
+                             atd_backend: "", jobs_pending: 0, jobs_processed: 0)
+        precondition(state.saveLabel.isEmpty)
+        state.memory_status = "Saved · fact"
+        state.jobs_pending = 1
+        precondition(state.saveLabel == "Saving…")
+        state.jobs_pending = 0
+        precondition(state.saveLabel == "Saved · fact")
         let model = Session()
         model.notes = [Note(id: 1, kind: "summary", text: "Example", created: "", updated: "")]
         model.history = ["Last response"]

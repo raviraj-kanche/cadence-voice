@@ -15,7 +15,8 @@ class Service:
         self.pool = pool
         self.db = Memory(directory)
         self.pending = 0
-        self.saved = 0
+        self.processed = self.saved = self.skipped = 0
+        self.last_result = ""
         self.failures = 0
         self._warnings = {}
         self.last_failure = ""
@@ -25,6 +26,10 @@ class Service:
     def warning(self):
         return next(reversed(self._warnings.values()), "")
 
+    @property
+    def status(self):
+        return "Saving…" if self.pending else self.last_result
+
     def spawn(self, coroutine):
         task = asyncio.create_task(coroutine)
         self.tasks.add(task)
@@ -33,6 +38,8 @@ class Service:
     def warn(self, operation, error):
         # Keep diagnostics free of model output, personal notes and SQL values.
         self.failures += 1
+        if operation in ("open", "record"):
+            self.last_result = "Failed"
         self.last_failure = f"{operation}/{type(error).__name__}"
         message = {
             "open": "Saved memory is unavailable for this call. Try a new call.",
@@ -76,24 +83,43 @@ class Service:
         epoch, session, key, lookup = job
         try:
             if epoch != self.db.epoch:
+                self.skipped += 1
+                self.last_result = "Skipped"
                 return
             if not output:
                 raise ValueError("Extraction interrupted")
             async with self.db.lock:
-                notes, subjects = await self.db.run("record", session, output, lookup, epoch=epoch)
-            if epoch != self.db.epoch:
-                return
-            self.recovered("record")
-            self.saved += 1
-            call = self.pool.call
-            if call and session == call.memory_id and notes:
-                call.notes, call.subjects = notes, subjects
+                result = await self.db.run("record", session, output, lookup, epoch=epoch)
+                if result is None or not (result.facts or result.summary):
+                    self.skipped += 1
+                    self.last_result = "Skipped"
+                    return
+                self.recovered("record")
+                self.saved += 1
+                detail = "facts" if result.facts > 1 else "fact"
+                if not result.facts:
+                    detail = "summary"
+                elif result.summary:
+                    detail += " and summary"
+                self.last_result = "Saved · " + detail + (" · some details skipped" if result.rejected else "")
+                # A new normal call may have opened before the prior write
+                # finished. Refresh it too, but never touch private calls.
+                call = self.pool.call
+                if call and call.notes is not None and epoch == self.db.epoch:
+                    try:
+                        query = result.query if call.memory_id == session else ""
+                        call.notes, call.subjects = await self.db.run("open", query)
+                        self.recovered("lookup")
+                    except Exception as exc:
+                        self.warn("lookup", exc)
         except Exception as exc:
             self.warn("record", exc)
         finally:
+            self.processed += 1
             self.pending -= 1
 
     def invalidate(self):
+        self.last_result = ""
         self.db.epoch += 1
         self.pool.epoch.value = self.db.epoch
         call = self.pool.call
@@ -158,6 +184,8 @@ def routes(app, pool):
                     raise ValueError
                 if pool.call:
                     raise HTTPException(409, "End the call before changing saved memories")
+                if service.pending:
+                    raise HTTPException(409, "Wait for memory to finish saving before editing")
                 async with service.db.lock:
                     if action in ("merge", "keep", "dismiss"):
                         await service.db.run("review", action, body.get("pair"), body.get("text", ""))

@@ -158,6 +158,7 @@ function privacy() {
     'Memory on · Facts and short summaries stay on this Mac.'
   $('memoryPanel').hidden = enabled
   if(enabled) {
+    $('memoryWarning').textContent = ''
     $('memoryPanel').open = false
     clearNotesView()
     $('history').replaceChildren()
@@ -362,7 +363,7 @@ async function poll() {
     if(info.error) throw Error(info.error)
     $('memoryWarning').textContent = [info.test_memory ? 'Test session · Temporary memory only' : '',
       $('privateCall').checked ? '' : info.memory_warning,
-      !$('privateCall').checked && info.jobs_pending ? 'Updating memory…' : ''].filter(Boolean).join(' · ')
+      $('privateCall').checked ? '' : (info.jobs_pending ? 'Saving…' : info.memory_status)].filter(Boolean).join(' · ')
     if ($('memoryPanel').open && info.jobs_processed !== window.lastProcessed) manage()
     window.lastProcessed = info.jobs_processed
     $('memory').textContent = 'Models '+info.memory+' GiB · peak '+info.peak

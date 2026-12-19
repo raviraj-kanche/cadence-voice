@@ -107,12 +107,27 @@ hf download mlx-community/all-MiniLM-L6-v2-4bit --revision 128ca2da88d925829a17f
 ./start.sh
 ```
 
-- **Try it.** Say “Remember that I prefer black coffee.” End the call, wait for “Updating memory…” to disappear and check **Memory**. Start another call and ask “How do I like my coffee?”
+- **Try it.** Say “Remember that I prefer black coffee.” End the call, wait for **Saving…** to finish and check **Memory**. Start another call and ask “How do I like my coffee?”
 - **Your name.** Say “My name is Jo.” In normal calls Cadence reserves one of the five note slots for your name, even after other topics move it down the list. Direct name lookups skip similarity search. To correct spelling, edit the name fact in **Memory**. Voice changes require the Thinker to recognize an explicit correction. Private calls skip the saved name.
 - **Manage details.** Search by text or filter by type. End the call to edit, delete a record or delete everything. “Forget my coffee preference” can remove one matching fact by voice. Use the panel for ambiguous requests. Review saved details after corrections. A spoken acknowledgment alone does not guarantee a write.
 - **Review Suggestions.** In the Mac app, open **Memory** after a call. MiniLM flags related facts with different wording at cosine similarity of 0.88 or higher. **Keep Both** and **Dismiss** hide the pair until a fact changes. **Merge and Edit** lets you check the wording before you confirm replacement. Exact duplicates with the same normalized subject and text consolidate automatically. Separate call summaries stay separate.
 - **Private call.** Select before starting. Cadence skips reading and writing saved notes, hides the panel and clears displayed replies at hangup. Extended context keeps up to twelve recent exchanges and a temporary brief during the call. Turn it off for up to five exchanges. Earlier normal calls can finish saving independently.
 - **Clear conversation** resets the live conversation only. Saved memories persist until edited or deleted. Deleting a fact removes its stored vector and invalidates outstanding extraction jobs. Review any separate summaries or manually entered notes that mention the same detail.
+
+### Phase 6.1 save results
+
+Both clients show the most recent background result outside private mode. In the Mac app, **Models → Memory since launch** counts completed jobs, saved jobs, skipped jobs and failures. A job can save several facts. A spoken acknowledgment can come before memory processing finishes.
+
+| Status | Meaning |
+|---|---|
+| Saving… | Confirmed speech is waiting for extraction or a database write. |
+| Saved | Cadence checked the written text and embedding presence inside the SQLite transaction and the commit succeeded. The label distinguishes facts from a summary. |
+| Skipped | Nothing changed. This includes duplicate values, private or sensitive content filtered from a normal call, and turns without useful details. |
+| Failed | Cadence could not complete an operation. Check the warning and saved details. |
+
+A malformed individual fact can be skipped while other valid facts save. Sensitive turns are still excluded as a whole. Corrections can reuse an exact topic, including an explicitly identified earlier topic with matching words. Similarity alone never authorizes replacement. Search gives exact topic matches priority alongside MiniLM results. Unclear corrections may still require review.
+
+Ending a normal call lets Fish finish processing received frames and confirm a final pause using silence. It cannot recover unsent audio or guarantee that a fragment is recognized. Private calls bypass saving. Normal Mac shutdown waits for pending saves. A stalled save blocks unloading and surfaces an error after the wait. Force-quitting can still lose work. Close the call and wait for pending writes before editing saved memories.
 
 The existing Thinker analyzes confirmed caller turns in the background, using only acknowledged assistant phrases for the gist. Short summaries combine recent topics from the same call. Turns containing durable facts receive a generic summary to avoid copying values. A small MLX text encoder ranks saved notes by similarity. At most five notes are inserted into a reply. Direct recall questions can trigger an additional search before speaking. Extraction yields to turn detection, speech synthesis and live requests. Busy sessions, abrupt shutdowns and imperfect recognition can cause missed or incorrect notes.
 
@@ -197,6 +212,7 @@ In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three wo
 | Native integration | With the server stopped, run `.venv/bin/python apps/macos/Tests/LocalServer.py`. | Starts a disposable server, tests the Swift client, checks busy protection and unloads the models. |
 | Decoder comparison | Run `.venv/bin/python check_decoder.py` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |
 | Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmark.json) with detector and simulated interruption results. |
+| Early hangup | With the server stopped, run `.venv/bin/python check_memory.py --hangup`. | Checks immediate hangup, unload protection and persistence after restart with temporary memory. |
 | Memory restart test | Stop the server and run `.venv/bin/python check_memory.py --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |
 | Older preference | With the server stopped, run `.venv/bin/python check_memory.py --search`. | Verifies that a spoken question can retrieve a fact outside the five-note preload. |
 | 30-minute replay | Start `./start.sh --test-memory --no-browser`, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |

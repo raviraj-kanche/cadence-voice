@@ -141,6 +141,14 @@ struct Models: View {
                     }.padding(.vertical,4)
                 }
             }
+            if !session.privateCall, let state, let saved = state.jobs_saved, let skipped = state.jobs_skipped {
+                Section("Memory since launch") {
+                    LabeledContent("Processed", value: String(state.jobs_processed))
+                    LabeledContent("Saved", value: String(saved))
+                    LabeledContent("Skipped", value: String(skipped))
+                    LabeledContent("Failed", value: String(max(0, state.jobs_processed - saved - skipped)))
+                }
+            }
             Section("Performance") {
                 LabeledContent("Workers",value:String(format:"%.1f GiB · %.1f peak",state?.memory ?? 0,state?.peak ?? 0))
                 LabeledContent("Memory pressure",value:engine.pressure)

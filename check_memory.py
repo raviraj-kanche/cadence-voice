@@ -113,6 +113,46 @@ async def call(text, private=False, timings=None):
     return " ".join(spoken).lower()
 
 
+def check_hangup():
+    """End immediately after the last word, before any reply can play."""
+    from native_access import TOKEN_FILE
+
+    async def speak():
+        samples = bytes(32000) + question("Please remember that my favorite planet is Jupiter.")
+        async with connect("ws://127.0.0.1:8765/call?memory=test", origin=URL) as ws:
+            size = 10720
+            while samples:
+                await asyncio.sleep(size / 32000)
+                await ws.send(samples[:size].ljust(size, b"\0"))
+                samples, size = samples[size:], 10240
+
+    with tempfile.TemporaryDirectory(prefix="cadence-hangup-") as directory:
+        with server(directory):
+            asyncio.run(speak())
+            deadline = time.monotonic() + 25
+            checked = False
+            while time.monotonic() < deadline:
+                state = status()
+                if not state["busy"] and state["jobs_pending"] and not checked:
+                    request = urllib.request.Request(URL+"/native/unload", b"",
+                                {"X-Cadence-Token": TOKEN_FILE.read_text()})
+                    try:
+                        urllib.request.urlopen(request, timeout=4)
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 409
+                        checked = True
+                    else:
+                        raise AssertionError("Unloaded with pending memory")
+                if not state["busy"] and not state["jobs_pending"]:
+                    break
+                time.sleep(.02)
+            assert checked and state["jobs_saved"] == state["jobs_processed"] == 1, state
+            assert state["memory_status"].startswith("Saved") and not state["memory_failures"]
+        with server(directory):
+            assert any(x["kind"] == "fact" and "jupiter" in x["text"].lower() for x in manage())
+            print("Early hangup, shutdown protection and restart persistence passed")
+
+
 def check_search():
     """A target outside the five-note preload must be found by topic."""
     from memory_store import Store
@@ -175,7 +215,9 @@ def latency_check():
 
 
 if __name__ == "__main__":
-    if "--search" in sys.argv:
+    if "--hangup" in sys.argv:
+        check_hangup()
+    elif "--search" in sys.argv:
         check_search()
     else:
         check()
