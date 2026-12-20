@@ -357,6 +357,32 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         await self.service.record(job, output(summary="Memory lookup"))
         self.assertFalse(await self.service.db.run("items"))
 
+    async def test_scoped_lookup_isolated_from_refresh_and_empty_search(self):
+        from unittest.mock import patch
+        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+            await self.service.db.run("record", "previous", output(summary="Ocean discussion"))
+            await self.service.open(self.call)
+        c = self.call
+        await self.service.db.run("record", c.memory_id, output(summary="Current topic"))
+        c.audio = np.ones(8)
+        before = c.notes.copy()
+        for topic, period, expected in [("coffee", "yesterday", "none"), ("all", "last_call", "match")]:
+            c.command = ("LOOKUP", topic, period)
+            await self.service.command(c, c.key)
+            _, request = self.queue.get_nowait()
+            result = request[2]["lookup_result"]
+            self.assertEqual(result["quality"], expected)
+            self.assertEqual(c.notes, before)
+            self.assertNotIn("Current topic", str(result))
+        self.service.pending += 1
+        await self.service.record((0, c.memory_id, c.key, False), output({"coffee":"Black coffee"}))
+        self.assertIn("Ocean discussion", str(result))
+        self.assertNotIn("Black coffee", str(result))
+        self.assertNotIn("Current topic", str(c.notes))
+        self.assertIn("Black coffee", str(c.notes))
+        self.service.invalidate()
+        self.assertEqual(len(c.memory_sessions), 2)
+
     async def test_degraded_mode(self):
         async def fail(*args):
             raise OSError

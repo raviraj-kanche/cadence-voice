@@ -2,7 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import heapq
 import json
 import os
@@ -102,6 +102,43 @@ def search_words(text):
         "my", "me", "the", "is", "for", "about", "what", "a", "i", "do", "you", "user",
         "preference", "preferences", "favorite", "preferred", "likes", "prefers", "and", "of",
     }
+
+
+def conversation_words(text):
+    # MiniLM can miss a broad query against a multi-topic summary. Include
+    # ordinary English plural variants without changing fact-correction rules.
+    words = search_words(text) - {"out", "to", "from", "in", "on", "at", "with"}
+    return {w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith(("ss", "us", "is"))
+            else w for w in words}
+
+
+PERIOD_PATTERNS = (
+    ("two_calls_ago", r"\b(?:two|2) (?:calls?|conversations?|chats?) ago\b"),
+    ("last_week", r"\b(?:last|previous) week\b"),
+    ("yesterday", r"\byesterday\b"),
+    ("today", r"\btoday\b"),
+    ("last_call", r"\b(?:last|previous|prior|latest|most recent) (?:call|time|conversation|discussion|chat|session)\b"),
+    ("history", r"\b(?:when did we|previous calls|prior conversations|past conversations|call history)\b"),
+)
+PERIODS = {key for key, _ in PERIOD_PATTERNS}
+
+
+def lookup_intent(query, period=""):
+    """Support legacy subject strings and structured time filters."""
+    if period and period not in PERIODS:
+        raise ValueError("Unknown conversation period")
+    text = query.lower().replace("_", " ").strip(" .?!")
+    for key, pattern in PERIOD_PATTERNS:
+        if re.search(pattern, text):
+            period = period or key
+            text = re.sub(pattern, " ", text)
+    if not period:
+        return "", query
+    text = re.sub(r"\b(?:what|did|do|can|could|tell|recall|remember|summarize|summary|"
+                  r"we|you|me|my|our|the|in|on|from|at|during|of|about|all|please|"
+                  r"talk|talked|discuss|discussed|mention|mentioned|continue|topics?|"
+                  r"calls?|conversations?|discussions?|chats?|previous|time)\b", " ", text)
+    return period, " ".join(text.split()).strip(" .,?!")
 
 
 class Store:
@@ -266,55 +303,120 @@ class Store:
             self._embed = model
         return self._embed
 
-    def open(self, query=""):
+    def open(self, query="", excluded=()):
         if self._embed is None:
             self.embed("call")
+        # Reserve one summary even after a background save changes relevance.
+        notes = self.recall(excluded=excluded)
         if query:
-            matches = self.recall(query)
-            if any(not note.startswith("Caller name: ") for note in matches):
-                return matches
-        return self.recall()
+            matches = self.recall(query, excluded)
+            # Keep identity and the latest summary. Fill the other slots with facts.
+            pins = {self._note(r) for r in self._available(excluded) if r["pinned"]}
+            fixed = [n for n in notes if n.startswith(("Caller name: ", "Latest saved ")) or n in pins]
+            facts = [n for n in matches + notes if " call: " not in n]
+            notes = list(dict.fromkeys(fixed + facts))[:5]
+        return notes
 
     def subjects(self):
         return [r[0] for r in self.db.execute(
             "SELECT topic FROM memories WHERE kind='fact' AND archived=0 ORDER BY updated DESC LIMIT 64")]
 
-    def recall(self, query=""):
-        # Identity must survive recency eviction and unrelated semantic searches.
-        # Never infer it from a summary, a contact, or the assistant's name.
+    def _available(self, excluded):
+        return [r for r in self.db.execute("""SELECT * FROM memories WHERE archived=0
+                AND category!='identity' AND NOT(kind='fact' AND topic='name')
+                ORDER BY created DESC,id DESC""")
+                if r["kind"] != "summary" or r["topic"] not in excluded]
+
+    @staticmethod
+    def _note(row):
+        if row["kind"] == "fact":
+            return (row["topic"] + ": " + row["text"])[:180]
+        local = datetime.fromisoformat(row["created"]).astimezone()
+        return f"{local:%Y-%m-%d %H:%M} call: {row['text']}"
+
+    def _rank(self, rows, topic, now):
+        terms = conversation_words(topic)
+        vec = self.embed(clean(topic))
+        ranked = []
+        for row in rows:
+            fact = row["kind"] == "fact"
+            label = conversation_words(row["topic"]) if fact else set()
+            words = label | conversation_words(row["text"])
+            overlap = len(terms & words) / max(1, len(terms))
+            similarity = float(vec @ np.frombuffer(row["vector"], np.float32))
+            if not overlap and similarity < .32:
+                continue
+            # Lexical matches take precedence. Preserve creation order on ties.
+            exact = bool(terms and terms == label)
+            score = similarity + .15 * priority(row, now) + .1 * row["pinned"]
+            ranked.append(((exact, overlap == 1, overlap, score), row))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        quality = "none"
+        if ranked:
+            quality = "match" if ranked[0][0][1] else "related"
+        return [r for _, r in ranked], quality
+
+    def lookup(self, query, excluded=(), period="", now=None, preloaded=()):
+        now = now or datetime.now(timezone.utc)
+        period, topic = lookup_intent(query, period)
+        if period == "last_call" and not topic:
+            for note in preloaded:
+                if note.startswith("Latest saved "):
+                    saved = note.removeprefix("Latest saved ")
+                    when = datetime.fromisoformat(saved[:10])
+                    return dict(period=period, quality="match", notes=[saved],
+                                saved_date=f"{when:%B} {when.day}, {when.year}")
+        if not period:
+            result = self.recall(topic, excluded)
+            if not name_query(topic):
+                result = [n for n in result if not n.startswith("Caller name: ")]
+            return dict(period="subject", quality="match" if result else "none", notes=result)
+        available = self._available(excluded)
+        rows = [r for r in available if r["kind"] == "summary"]
+        if period in ("last_call", "two_calls_ago"):
+            rows = rows[:1] if period == "last_call" else rows[1:2]
+        elif period in ("yesterday", "last_week", "today"):
+            today = now.astimezone().date()
+            end = today + timedelta(days=1) if period == "today" else today
+            if period == "last_week":
+                end -= timedelta(days=today.weekday())
+            start = end - timedelta(days=7 if period == "last_week" else 1)
+            rows = [r for r in rows if start <= datetime.fromisoformat(r["created"]).astimezone().date() < end]
+        quality = "match" if rows else "none"
+        if topic and rows:
+            rows, quality = self._rank(rows, topic, now)
+        result = dict(period=period, quality=quality, notes=[self._note(r) for r in rows[:5]])
+        # The Thinker sometimes routes a preference question through history.
+        # Offer independently labeled facts without inventing a conversation date.
+        if period == "history" and topic:
+            facts = [r for r in available if r["kind"] == "fact"]
+            if facts:
+                matches, _ = self._rank(facts, topic, now)
+                result["facts"] = [self._note(r) for r in matches[:3]]
+        if rows and period in ("last_call", "two_calls_ago"):
+            when = datetime.fromisoformat(rows[0]["created"]).astimezone()
+            result["saved_date"] = f"{when:%B} {when.day}, {when.year}"
+        return result
+
+    def recall(self, query="", excluded=()):
+        if query and lookup_intent(query)[0]:
+            return self.lookup(query, excluded)["notes"]
         caller = self.db.execute(
             "SELECT text FROM memories WHERE kind='fact' AND topic='name' AND confirmed=1").fetchone()
         pinned = ["Caller name: " + caller["text"]] if caller else []
         if name_query(query):
             return pinned
         now = datetime.now(timezone.utc)
-        available = self.db.execute("""SELECT * FROM memories WHERE archived=0 AND category!='identity' AND NOT(kind='fact' AND topic='name')
-            ORDER BY updated DESC,id DESC""").fetchall()
+        available = self._available(excluded)
         if not query or query.lower().strip(" .?!") in ("all", "me", "everything", "about me"):
-            rows = sorted(available, key=lambda r: (r["pinned"], priority(r, now)), reverse=True)
-            slots = 5 - len(pinned)
-            summary = next((r for r in rows if r["kind"] == "summary"), None)
-            if summary and summary not in rows[:slots] and not rows[slots-1]["pinned"]:
-                rows[slots-1] = summary
+            latest = next((r for r in available if r["kind"] == "summary"), None)
+            if latest:
+                pinned.append("Latest saved " + self._note(latest))
+            rows = [r for r in available if r is not latest and (r["kind"] == "fact" or r["pinned"])]
+            rows.sort(key=lambda r: (r["pinned"], priority(r, now), r["updated"]), reverse=True)
         else:
-            vec = self.embed(clean(query))
-            terms = search_words(query)
-            scored = []
-            for r in available:
-                fact = r["kind"] == "fact"
-                if fact and subject(r["topic"]) == "name":
-                    continue
-                score = float(vec @ np.frombuffer(r["vector"], np.float32))
-                # Exact topic matches remain discoverable with weak embeddings.
-                if fact and terms and terms == search_words(r["topic"]):
-                    score = 2.
-                elif terms and terms <= search_words(r["text"]):
-                    score = max(score, .65) + (.15 if fact else 0)
-                if score >= .32:
-                    scored.append((score + .15 * priority(r, now) + .1 * r["pinned"], r))
-            rows = [r for _, r in sorted(scored, key=lambda x: -x[0])]
-        return pinned + [(r["topic"] + ": " + r["text"])[:180] if r["kind"] == "fact"
-                else r["updated"][:10] + " call: " + r["text"][-180:] for r in rows[:5-len(pinned)]]
+            rows, _ = self._rank(available, query, now)
+        return pinned + [self._note(r) for r in rows[:5-len(pinned)]]
 
     def _put(self, kind, topic, text, category=None, importance=.6, confidence=1., confirmed=True):
         now = datetime.now(timezone.utc).isoformat()

@@ -58,9 +58,10 @@ class Service:
 
     async def open(self, call):
         call.memory_id = uuid4().hex
+        call.memory_sessions.add(call.memory_id)
         try:
             async with self.db.lock:
-                call.notes, call.subjects = await self.db.run("open")
+                call.notes, call.subjects = await self.db.run("open", "", tuple(call.memory_sessions))
             self.recovered("open")
         except Exception as exc:
             self.warn("open", exc)
@@ -112,7 +113,7 @@ class Service:
                 if call and call.notes is not None and epoch == self.db.epoch:
                     try:
                         query = result.query if call.memory_id == session else ""
-                        call.notes, call.subjects = await self.db.run("open", query)
+                        call.notes, call.subjects = await self.db.run("open", query, tuple(call.memory_sessions))
                         self.recovered("lookup")
                     except Exception as exc:
                         self.warn("lookup", exc)
@@ -132,12 +133,13 @@ class Service:
             call.audio = None
             call.history.clear()
             call.memory_id = uuid4().hex
+            call.memory_sessions.add(call.memory_id)
             self.pool.queues["thinker"].put((call.key, None))
 
     async def command(self, call, key):
         if not call.command or call.key != key:
             return
-        action, query = call.command
+        action, query, *period = call.command
         epoch = self.db.epoch
         try:
             if action == "FORGET":
@@ -149,11 +151,16 @@ class Service:
                 result = ("I've forgotten that detail." if removed else
                           "I couldn't identify just one memory. Please check the Memory panel.")
             else:
-                notes = await self.db.run("recall", query, epoch=epoch)
+                async with self.db.lock:
+                    result = await self.db.run("lookup", query, tuple(call.memory_sessions),
+                                               period[0] if period else "", None, tuple(call.notes), epoch=epoch)
+                if epoch != self.db.epoch or call.key != key:
+                    return
+                if getattr(self.pool, "testing", False):
+                    print("Test lookup", result["period"], result["quality"], len(result["notes"]), flush=True)
                 self.recovered("lookup")
                 if call.key == key and epoch == self.db.epoch:
-                    call.notes = notes
-                    call.generate(searched=True)
+                    call.generate(searched=True, lookup_result=result)
                 return
         except Exception as exc:
             self.warn(action.lower(), exc)

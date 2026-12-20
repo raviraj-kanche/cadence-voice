@@ -2,11 +2,28 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
+## Phase 6.5 conversation recall · December 19, 2026
+
+The [30-minute replay](soak.json) used temporary memory and simulated playback. All 5,624 detector ticks arrived. Cadence completed 116 replies, 20 interruptions and 116 memory jobs with no memory failures, playback underruns or queued detector frames. Both Phase 6.4 optimizations were enabled. All 116 encodings were reused. There were no streaming fallbacks.
+
+| Metric | Result |
+|---|---:|
+| Peak worker memory | 31.0 GiB |
+| Median detector time | 41 ms |
+| Median speech end to simulated playback | 1,092 ms |
+| 95th percentile speech end to simulated playback | 1,175 ms |
+| Median confirmation to simulated playback | 2 ms |
+| Median synthesis | 1.89× |
+
+Synthesis was slower than the 2.06× Phase 6.4 run. These separate replays do not isolate the cause. The Phase 6.5 acceptance criteria were no failed memory jobs, no playback gaps and peak worker memory below 34 GiB.
+
+Separate spoken tests used seeded temporary summaries and checked the latest saved discussion, two saved calls ago, yesterday and a topic-specific date question. Storage tests covered the full 480-character limit, calendar boundaries, the active call, archived entries, deletion and context preservation. A subsequent singular/plural keyword adjustment was checked separately with unit tests and read-only retrieval. The voice tests exercise selected prompts. Recognition and tool selection may still vary with phrasing.
+
 ## Phase 6.4 · December 19, 2026
 
 ### Final 30-minute replay
 
-The [full replay](soak.json) ran with both flags enabled after the block-boundary fix. It completed 116 replies and 22 interruptions. All 5,624 frames returned detector ticks without a backlog or scheduling gaps. A separate simulated private call continued an interrupted story for eight phrases.
+The Phase 6.4 replay ran with both flags enabled after the block-boundary fix. It completed 116 replies and 22 interruptions. All 5,624 frames returned detector ticks without a backlog or scheduling gaps. A separate simulated private call continued an interrupted story for eight phrases.
 
 | Measurement | Result | Goal |
 |---|---:|---:|

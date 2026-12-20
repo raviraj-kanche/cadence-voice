@@ -175,6 +175,7 @@ class Call:
         self.pool = pool
         self.notes = self.memory_id = self.audio = self.command = None
         self.subjects = []
+        self.memory_sessions = set()
         self.messages = asyncio.Queue()
         self.history = []
         self.rasp = 0
@@ -246,10 +247,12 @@ class Call:
         if not self.closing:
             self.generate()
 
-    def generate(self, searched=False, prepare=False):
+    def generate(self, searched=False, prepare=False, lookup_result=None):
         request = (None if prepare else self.audio, self.history.copy())
         if self.notes is not None or self.profile:
             request += (dict(memory=self.notes, searched=searched, **self.profile),)
+        if searched and self.notes is not None:
+            request[2]["lookup_result"] = lookup_result
         if getattr(self.pool, "shared_encoding", False) and self.notes is not None and not prepare:
             request[2]["encoding_id"] = (self.pool.epoch.value, self.memory_id, self.key)
         self.pool.queues["thinker"].put((self.key, request))

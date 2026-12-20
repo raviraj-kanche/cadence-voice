@@ -115,6 +115,16 @@ hf download mlx-community/all-MiniLM-L6-v2-4bit --revision 128ca2da88d925829a17f
 - **Private call.** Select before starting. Cadence skips reading and writing saved notes, hides the panel and clears displayed replies at hangup. Extended context keeps up to twelve recent exchanges and a temporary brief during the call. Turn it off for up to five exchanges. Earlier normal calls can finish saving independently.
 - **Clear conversation** resets the live conversation only. Saved memories persist until edited or deleted. Deleting a fact removes its stored vector and invalidates outstanding extraction jobs. Review any separate summaries or manually entered notes that mention the same detail.
 
+### Phase 6.5 conversation recall
+
+Ask “What did we discuss last time?”, “What did we discuss two calls ago?”, “What did we talk about yesterday?” or “When did we discuss human evolution?” You can also ask to continue a previous discussion.
+
+- A normal call silently preloads the latest eligible previous summary alongside confirmed identity and prioritized notes. Cadence supplies the summary text to the Thinker after it selects a period or topic so another date’s summary cannot be mistaken for the answer. The five-note startup limit still applies. Earlier pinned summaries can occupy remaining slots.
+- “Last call” and “two calls ago” count **saved summaries**. Calls without eligible summaries, private calls and the active call are excluded. A recap can therefore refer to an earlier conversation. Explicit positional searches announce the saved date.
+- Dates use the summary’s original creation time in the Mac’s local timezone. Last week runs Monday through Sunday. Editing a summary does not move it to a later call.
+- A historical search returns up to five complete saved summaries, each up to 480 characters. Topics are matched using words and local MiniLM embeddings. An empty lookup leaves normal context intact. The app can only recover information retained in the saved summaries.
+- Existing records work without a database migration. Search-only entries, pending changes and unconfirmed names remain excluded.
+
 ### Phase 6.3 memory priority
 
 The local Thinker classifies caller turns in the background. It skips greetings, small talk, temporary moods and sensitive details. Confidence and importance are model estimates. A confidence below 80% sends a proposed fact for review. The ranking combines 40% importance, 25% distinct calls mentioning the same fact (capped at five), 20% recency and 15% confidence. Looking up a fact does not reinforce it. Older records start at zero counted mentions, using the previous update time as a fallback date.
@@ -138,7 +148,7 @@ A malformed individual fact can be skipped while other valid facts save. Sensiti
 
 Ending a normal call lets Fish finish processing received frames and confirm a final pause using silence. It cannot recover unsent audio or guarantee that a fragment is recognized. Private calls bypass saving. Normal Mac shutdown waits for pending saves. A stalled save blocks unloading and surfaces an error after the wait. Force-quitting can still lose work. Close the call and wait for pending writes before editing saved memories.
 
-The existing Thinker analyzes confirmed caller turns in the background, without feeding assistant replies to the extractor. Short summaries combine recent topics from the same call. A small MLX text encoder ranks saved notes by similarity. At most five notes are inserted into a reply. Direct recall questions can trigger an additional search before speaking. Extraction yields to turn detection, speech synthesis and live requests. Busy sessions, abrupt shutdowns and imperfect recognition can cause missed or incorrect notes.
+The existing Thinker analyzes confirmed caller turns in the background, without feeding assistant replies to the extractor. Short summaries combine recent topics from the same call. A small MLX text encoder ranks saved notes by similarity. Up to five notes are preloaded. Explicit lookup results are passed separately. Direct recall questions can trigger an additional search before speaking. Extraction yields to turn detection, speech synthesis and live requests. Busy sessions, abrupt shutdowns and imperfect recognition can cause missed or incorrect notes.
 
 SQLite stores text, timestamps, topic labels and embeddings in `~/Library/Application Support/Cadence/memory.sqlite3`. The directory and database have owner-only permissions. The database is not separately encrypted. Anyone using this Mac account can access the app. Cadence does not intentionally persist recordings, audio features or full transcripts. The model and pattern filters try to exclude secrets and sensitive topics but cannot guarantee detection. Use **Private call** for sensitive conversations.
 
@@ -250,6 +260,7 @@ In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three wo
 | Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmark.json) with detector and simulated interruption results. |
 | Early hangup | With the server stopped, run `.venv/bin/python check_memory.py --hangup`. | Checks immediate hangup, unload protection and persistence after restart with temporary memory. |
 | Memory restart test | Stop the server and run `.venv/bin/python check_memory.py --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |
+| Previous conversations | With the server stopped, run `.venv/bin/python check_memory.py --conversations`. | Exercises full summaries, two calls ago, yesterday and topic recall with spoken questions and temporary data. |
 | Older preference | With the server stopped, run `.venv/bin/python check_memory.py --search`. | Verifies that a spoken question can retrieve a fact outside the five-note preload. |
 | Thinker comparison | With Cadence stopped, run `.venv/bin/python check_streaming.py`. | Measures time to first token after input on five synthetic clip lengths, with all four configurations. |
 | Voice comparison | With Cadence stopped, run `.venv/bin/python check_streaming.py --live`. | Runs four 78-second WebSocket comparisons with disposable databases. |

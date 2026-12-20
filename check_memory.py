@@ -176,6 +176,36 @@ def check_search():
             print("Recall beyond the five-note preload passed")
 
 
+def check_conversations():
+    from memory_store import Store
+    from datetime import datetime, timedelta
+    with tempfile.TemporaryDirectory(prefix="cadence-recall-") as directory:
+        store = Store(directory)
+        with store.db:
+            store._put("summary", "older", "Discussed telescope lenses and observing Saturn.")
+            yesterday = datetime.now().astimezone() - timedelta(days=1)
+            store.db.execute("UPDATE memories SET created=?", (yesterday.isoformat(),))
+            store._put("summary", "recent", "Discussed Homo sapiens, Neanderthals and migration out of Africa. "
+                       "Reviewed fossil evidence and archaeological sites in several regions. "
+                       "Compared stone tools, the changing climate, seasonal routes and coastlines. "
+                       "Considered how scientists date fossils and reconstruct landscapes. "
+                       "Finished by discussing the importance of protecting excavation sites.")
+        store.db.close()
+        with server(directory):
+            for question_text, expected in (
+                ("What did we talk about in our last call?", ("neanderthal", "sapiens", "africa", "migration")),
+                ("What did we discuss two calls ago?", ("saturn", "telescope")),
+                ("What did we talk about yesterday?", ("saturn", "telescope")),
+                ("When did we talk about Neanderthals?", ("neanderthal", "sapiens", "africa", "migration")),
+            ):
+                reply = asyncio.run(call(question_text))
+                assert any(word in reply for word in expected), reply
+                if "last call" in question_text:
+                    assert datetime.now().strftime("%B").lower() in reply, reply
+            assert not status()["memory_failures"]
+            print("Spoken chronological and topic recall passed")
+
+
 def check():
     with tempfile.TemporaryDirectory(prefix="cadence-restart-") as directory:
         with server(directory):
@@ -224,7 +254,9 @@ def latency_check():
 
 
 if __name__ == "__main__":
-    if "--hangup" in sys.argv:
+    if "--conversations" in sys.argv:
+        check_conversations()
+    elif "--hangup" in sys.argv:
         check_hangup()
     elif "--search" in sys.argv:
         check_search()
