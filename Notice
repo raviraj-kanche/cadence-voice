@@ -1,0 +1,14 @@
+Built with Fish Audio
+
+Realtime1-Mini ATD, Thinker and Fish Realtime
+These Fish Audio Materials are licensed under the Fish Audio Community License, Version 1.1. Copyright © 39 AI, INC. All Rights Reserved.
+
+Fish Audio S2-Pro
+This model is licensed under the Fish Audio Research License, Copyright © 39 AI, INC. All Rights Reserved.
+
+Cadence downloads the pratikgx MLX 4-bit conversion of the Thinker and the
+mlx-community BF16 conversion of S2-Pro. Cadence leaves those weights intact.
+Cadence adapts turn detection and streaming inference for MLX and patches
+Victor's MIT-licensed fish-speech-mlx generation loop for cancellation and
+incremental audio delivery. MiniLM (mlx-community) is Apache-2.0.
+See docs/licenses for license texts and upstream attribution.

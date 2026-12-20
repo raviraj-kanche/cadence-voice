@@ -6,7 +6,8 @@
 
 <p align="center">
   Interrupt a story. Ask a question. Come back tomorrow and pick up where you left off.<br>
-  Once the models are downloaded, Cadence works offline without an API key.
+  Once the models are downloaded, Cadence works offline without an API key.<br>
+  <strong>Built with Fish Audio</strong> · <a href="docs/DISTRIBUTION.md">Research and noncommercial use</a>
 </p>
 
 <p align="center">
@@ -55,7 +56,7 @@ One voice, six moods. <a href="voices/warm-expression-preview.wav?raw=true">Down
 
 ## Quick start
 
-**Cadence is a source build for Apple silicon.** Choose the native SwiftUI app or use Chrome with the same local engine.
+**On Apple silicon**, build the native Mac app or use Chrome with the same local engine. The [private DMG preview](docs/DISTRIBUTION.md#install-the-private-preview) is for local testing. There’s no notarized public download yet.
 
 | Before you start | What to expect |
 | --- | --- |

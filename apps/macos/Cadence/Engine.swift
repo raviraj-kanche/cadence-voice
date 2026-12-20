@@ -129,7 +129,12 @@ final class Engine {
     }
 
     init() {
-        let path = Bundle.main.object(forInfoDictionaryKey: "CadenceRoot") as? String ?? FileManager.default.currentDirectoryPath
+        let path: String
+        if Bundle.main.object(forInfoDictionaryKey: "CadencePackaged") as? Bool == true {
+            path = URL.applicationSupportDirectory.appending(path: "Cadence/Runtime").path
+        } else {
+            path = Bundle.main.object(forInfoDictionaryKey: "CadenceRoot") as? String ?? FileManager.default.currentDirectoryPath
+        }
         api = LocalAPI(root: URL(fileURLWithPath: path).standardizedFileURL)
         pressureSource.setEventHandler { [weak self] in
             guard let self else { return }

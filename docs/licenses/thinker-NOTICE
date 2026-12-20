@@ -1,0 +1,11 @@
+These Fish Audio Materials are licensed under the Fish Audio Community License, Version 1.1. Copyright © 39 AI, INC. All Rights Reserved.
+
+Attribution above applies to the Fish Audio Materials (fishaudio/realtime1-mini-thinker).
+
+Modification notice: this is a modified (Derivative) version of fishaudio/realtime1-mini-thinker, changed by Pratik Gandhi on 14 December 2026.
+- The language model weights were quantized to 4-bit (affine, group size 64; router and shared-expert gates kept at 8-bit by mlx-lm) with mlx_lm.convert from mlx-lm 0.32.2, and repacked into MLX format. The multi-token-prediction (MTP) head is not included.
+- The causal audio encoder weights were copied out of the original bf16 shards unchanged (bf16) into a separate file, audio_encoder.safetensors.
+- Community inference code is added: an MLX port of the audio encoder (audio_encoder.py), a log-mel front end (fish_mel.py), a shim that lets mlx-lm load the text tower (fish_omni_shim.py) and a runner (run_audio.py).
+This is an unofficial community port. It is not made, sponsored or endorsed by Fish Audio.
+
+Built with Fish Audio
