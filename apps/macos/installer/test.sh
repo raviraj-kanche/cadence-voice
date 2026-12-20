@@ -27,6 +27,10 @@ export HF_HUB_OFFLINE=1
 bash "$res/install.sh"
 codesign --verify --strict "$app"
 plutil -extract CadencePackaged raw "$app/Contents/Info.plist" | grep -qx true
+plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist" | grep -Fxq '0.6.7'
+for source in src/cadence/{features,workers,server,reply_guard}.py src/cadence/memory/{memory_store,memory_service}.py apps/web/index.html; do
+  cmp "$source" "$root/$source"
+done
 test -x "$root/start.sh"
 test -f "$root/.installed"
 cmp Notice "$app/Contents/Resources/Notice"

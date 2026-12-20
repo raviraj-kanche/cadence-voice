@@ -7,7 +7,7 @@ let files = Bundle.main.resourceURL!
 let intro = NSAlert()
 intro.messageText = "Install Cadence"
 intro.informativeText = """
-Built with Fish Audio · Private preview
+Built with Fish Audio · 0.6.7 beta 1
 
 Install in ~/Applications and download about 40 GiB of models plus Python dependencies. Allow 55 GiB of free space. Tested on a 128 GB Apple silicon Mac.
 

@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/raviraj-kanche/cadence-voice/releases/tag/v0.6.7-beta.1"><strong>Download Mac beta</strong></a> &nbsp; · &nbsp;
   <a href="#quick-start"><strong>Quick start</strong></a> &nbsp; · &nbsp;
   <a href="docs/assets/cadence-demo.mp4?raw=true"><strong>Watch demo</strong></a> &nbsp; · &nbsp;
   <a href="docs/GUIDE.md">User guide</a> &nbsp; · &nbsp;
@@ -56,7 +57,9 @@ One voice, six moods. <a href="voices/warm-expression-preview.wav?raw=true">Down
 
 ## Quick start
 
-**On Apple silicon**, build the native Mac app or use Chrome with the same local engine. The [private DMG preview](docs/DISTRIBUTION.md#install-the-private-preview) is for local testing. There’s no notarized public download yet.
+**Apple silicon · macOS 15+** · [Download Cadence 0.6.7 beta 1](https://github.com/raviraj-kanche/cadence-voice/releases/download/v0.6.7-beta.1/Cadence.dmg) for a clean install. This beta is ad hoc signed and has not been notarized. macOS may block it. [Read the installation and upgrade notes](docs/DISTRIBUTION.md#install-the-beta).
+
+To build from source or use Chrome with the same local engine, follow the steps below.
 
 | Before you start | What to expect |
 | --- | --- |
