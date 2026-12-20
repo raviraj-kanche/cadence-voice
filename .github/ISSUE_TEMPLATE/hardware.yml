@@ -1,0 +1,31 @@
+name: Mac hardware report
+description: Share how Cadence runs on your Mac.
+title: "[Hardware] "
+body:
+  - type: markdown
+    attributes:
+      value: Please omit recordings, private conversations, saved memories, local account names and access keys.
+  - type: input
+    id: mac
+    attributes:
+      label: Chip, unified memory and macOS version
+      placeholder: M4 Max, 128 GB, macOS 15.6
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options:
+        - Native macOS app
+        - Chrome
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: How did the call go?
+      description: Did all three models load? Could you interrupt a story and ask about it afterward? Include memory pressure or playback issues if available.
+    validations:
+      required: true
