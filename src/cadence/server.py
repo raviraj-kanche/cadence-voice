@@ -279,13 +279,29 @@ class Call:
         self.pool.queues["thinker"].put((self.key, block))
         self.stream_offset += BLOCK
 
+    def remember_exchange(self, answer):
+        if self.command and self.command[0] == "FORGET":
+            return
+        if self.history and self.history[-1][0] == self.key:
+            self.history.pop()
+        self.history.append((self.key, answer))
+        # Include one overflow turn for the Thinker to compact off the live path.
+        self.history = self.history[-13:] if self.profile.get("extended", True) else self.history[-5:]
+
+    def interrupt(self):
+        # Preserve the confirmed user audio even if playback stopped before
+        # the first complete phrase. Never credit generated but unheard text.
+        if self.committed and not self.first_play and not self.heard:
+            self.remember_exchange("")
+        self.cancel()
+
     def turn(self, event):
         kind = event["type"]
         if kind == "turn_start":
             was_playing = self.playing
             self.interruptions += int(was_playing)
             self.discarded += int(self.drafting and not self.committed)
-            self.cancel()
+            self.interrupt()
             self.flush_start = time.monotonic() if was_playing else None
             if self.history and not self.closing:
                 # Prepare only completed exchanges while the caller is speaking.
@@ -451,7 +467,7 @@ class Call:
             for role in ("atd", "thinker", "voice"):
                 self.pool.queues[role].put((self.session, None))
         elif kind == "stop":
-            self.cancel()
+            self.interrupt()
         elif message.get("id") == self.key:
             if kind == "flushed" and self.flush_start is not None:
                 self.send("flush_latency", ms=round((time.monotonic() - self.flush_start)*1000))
@@ -468,13 +484,8 @@ class Call:
                 if index not in self.sent:
                     return
                 answer = " ".join(self.sent[i] for i in range(index + 1))
-                if self.history and self.history[-1][0] == self.key:
-                    self.history.pop()
                 self.heard = answer
-                if not self.command or self.command[0] != "FORGET":
-                    self.history.append((self.key, answer))
-                # Include one overflow turn for the Thinker to compact off the live path.
-                self.history = self.history[-13:] if self.profile.get("extended", True) else self.history[-5:]
+                self.remember_exchange(answer)
 
 
 def serve(pool, no_browser=False):

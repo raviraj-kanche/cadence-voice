@@ -1,0 +1,382 @@
+[
+  {
+    "engine": "cadence",
+    "trial": 1,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 29.7,
+    "flush_s": [
+      26.615
+    ],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": false,
+        "activity_ms": 974,
+        "output_ms": 600
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 480
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 3080
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 1055,
+        "output_ms": 420
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 1157,
+        "output_ms": 1800
+      }
+    ],
+    "pause": "Natural",
+    "interruption_fix": false
+  },
+  {
+    "engine": "cadence",
+    "trial": 2,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 29.5,
+    "flush_s": [
+      26.615
+    ],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": false,
+        "activity_ms": 974,
+        "output_ms": 700
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 620
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": 1052,
+        "output_ms": 3020
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 1015,
+        "output_ms": 420
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 1157,
+        "output_ms": 1040
+      }
+    ],
+    "pause": "Natural",
+    "interruption_fix": true
+  },
+  {
+    "engine": "cadence",
+    "trial": 3,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 30.8,
+    "flush_s": [
+      26.613
+    ],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": false,
+        "activity_ms": 954,
+        "output_ms": 700
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 580
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 3040
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 1015,
+        "output_ms": 420
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 1177,
+        "output_ms": 1020
+      }
+    ],
+    "pause": "Quick",
+    "interruption_fix": true
+  },
+  {
+    "engine": "cadence",
+    "trial": 4,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 30.6,
+    "flush_s": [
+      26.609
+    ],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": false,
+        "activity_ms": 974,
+        "output_ms": 680
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 540
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": 972,
+        "output_ms": 2940
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 1035,
+        "output_ms": 380
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 1157,
+        "output_ms": 920
+      }
+    ],
+    "full_scale_samples": 0,
+    "duration_s": 45.02,
+    "pause": "Natural",
+    "interruption_fix": true
+  },
+  {
+    "engine": "moshi",
+    "trial": 1,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 6.04,
+    "flush_s": [],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": true,
+        "activity_ms": null,
+        "output_ms": 740
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": true,
+        "activity_ms": null,
+        "output_ms": 540
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": null,
+        "output_ms": 0
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 375,
+        "output_ms": 560
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 317,
+        "output_ms": 1340
+      }
+    ]
+  },
+  {
+    "engine": "moshi",
+    "trial": 2,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 6.01,
+    "flush_s": [],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": true,
+        "activity_ms": null,
+        "output_ms": 700
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": true,
+        "activity_ms": null,
+        "output_ms": 500
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": null,
+        "output_ms": 0
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 375,
+        "output_ms": 560
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 297,
+        "output_ms": 1380
+      }
+    ],
+    "full_scale_samples": 0,
+    "duration_s": 45.03
+  },
+  {
+    "engine": "neywa",
+    "trial": 1,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 44.84,
+    "flush_s": [
+      26.71
+    ],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": false,
+        "activity_ms": 1294,
+        "output_ms": 680
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": false,
+        "activity_ms": 1512,
+        "output_ms": 660
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": 1392,
+        "output_ms": 2380
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 1295,
+        "output_ms": 420
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 1377,
+        "output_ms": 600
+      }
+    ],
+    "bridge_underruns": 1
+  },
+  {
+    "engine": "neywa",
+    "trial": 2,
+    "caller_sha256": "be9a81205c602ca0a0e1a1b0de69a4867edea5b64634c2c238b3bbc489231a32",
+    "sampled_peak_gib": 44.82,
+    "flush_s": [
+      26.695
+    ],
+    "turns": [
+      {
+        "start_s": 1,
+        "end_s": 3.606,
+        "overlap": false,
+        "activity_ms": 1274,
+        "output_ms": 660
+      },
+      {
+        "start_s": 10,
+        "end_s": 12.848,
+        "overlap": false,
+        "activity_ms": 1532,
+        "output_ms": 660
+      },
+      {
+        "start_s": 19,
+        "end_s": 21.488,
+        "overlap": false,
+        "activity_ms": 1392,
+        "output_ms": 2380
+      },
+      {
+        "start_s": 26,
+        "end_s": 29.145,
+        "overlap": false,
+        "activity_ms": 1295,
+        "output_ms": 400
+      },
+      {
+        "start_s": 35,
+        "end_s": 37.303,
+        "overlap": false,
+        "activity_ms": 1357,
+        "output_ms": 600
+      }
+    ],
+    "full_scale_samples": 0,
+    "duration_s": 45.07,
+    "bridge_underruns": 1
+  }
+]

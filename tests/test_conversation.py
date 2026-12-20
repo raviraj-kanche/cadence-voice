@@ -76,6 +76,37 @@ class ConversationTests(unittest.TestCase):
         self.assertNotEqual(key, self.call.key)
         self.assertEqual(self.call.pending, 0)
 
+    def test_interruption_preserves_request_without_unheard_answer(self):
+        c = self.call
+        key = c.key
+        c.committed = True
+        c.ended = 0
+        c.sent[0] = "A penguin went sailing."
+        c.control(dict(type="playing", id=key, value=True))
+        c.turn(dict(type="turn_start", start_ms=320))
+        c.control(dict(type="heard", id=key, index=0))
+        self.assertEqual(c.history, [(key, "")])
+        self.assertIsNone(c.pool.queues["thinker"].get_nowait()[1])
+        self.assertEqual(c.pool.queues["thinker"].get_nowait()[1][1], c.history)
+        c.control(dict(type="clear"))
+        self.assertFalse(c.history)
+
+    def test_stop_respects_heard_phrases_and_forget(self):
+        c = self.call
+        key = c.key
+        c.committed = True
+        c.ended = 0
+        c.sent = {0: "First.", 1: "Unheard."}
+        c.control(dict(type="playing", id=key, value=True))
+        c.control(dict(type="heard", id=key, index=0))
+        c.control(dict(type="stop"))
+        c.committed = True
+        c.ended = 0
+        c.command = ("FORGET", "")
+        c.control(dict(type="playing", id=c.key, value=True))
+        c.control(dict(type="stop"))
+        self.assertEqual(c.history, [(key, "First.")])
+
     def test_overlap_waits_for_turn(self):
         detector = Detector.__new__(Detector)
         detector.short = {"speak": "speak"}

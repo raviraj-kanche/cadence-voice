@@ -2,6 +2,10 @@
 
 Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The server used local weights, with Hugging Face and Transformers offline mode enabled. Thinker and S2-Pro ran in MLX 4-bit. Phase 3 used PyTorch MPS BF16 for turn detection. The detector gets priority during concurrent generation.
 
+## Phase 6.6 competitive replay · December 20, 2026
+
+See the [same-Mac comparison](../benchmarks/competitive/README.md) and [numeric results](../benchmarks/competitive/results.json). This short test uses a waveform threshold on simulated output. Keep it separate from the longer scheduling benchmarks below.
+
 ## Phase 6.5 conversation recall · December 19, 2026
 
 The [30-minute replay](../benchmarks/soak.json) used temporary memory and simulated playback. All 5,624 detector ticks arrived. Cadence completed 116 replies, 20 interruptions and 116 memory jobs with no memory failures, playback underruns or queued detector frames. Both Phase 6.4 optimizations were enabled. All 116 encodings were reused. There were no streaming fallbacks.

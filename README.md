@@ -251,6 +251,8 @@ The server allows one listening sound per open turn with about 30 seconds betwee
 
 ## Performance on Apple Silicon
 
+The [Phase 6.6 comparison](benchmarks/competitive/README.md) replays the same five prompts through Cadence, MLX-Audio Fish and Moshi. The server now retains the caller’s request when an interruption cuts off the first phrase, without adding unheard reply text to history.
+
 The [Phase 6.3 replay](docs/BENCHMARK.md) completed 116 replies without memory failures or playback underruns. The median confirmed-turn delay to simulated playback was 2 ms. Median detection (57 ms) and synthesis (2.1×) missed the 50 ms and 2.2× targets.
 
 The [Phase 6 latency replay](docs/BENCHMARK.md) ran for 30 minutes with 116 replies, 23 interruptions, no playback underruns and zero memory failures. The median delay from turn confirmation to simulated playback dropped from 593 ms to **2 ms** (95th percentile 237 ms). Cadence often has audio buffered by confirmation. These figures exclude turn detection and speaker output latency. Worker memory peaked at 31.4 GiB. Median detection was 40 ms and synthesis ran at 2.20× real time.
