@@ -241,7 +241,7 @@ S2-Pro also has a per-phrase duration limit based on spoken text, excluding deli
 
 Both clients keep speaking until Fish confirms a new user turn. This can add a few hundred milliseconds to voice interruptions. **Stop Reply** remains immediate. The browser keeps playback volume steady during background sounds.
 
-In **Settings → Conversation**, choose **Natural** for everyday pauses, **Patient** for longer thinking pauses or **Quick** for shorter gaps. The **Expressive** default varies delivery for humor, excitement, empathy, curiosity, stories and explanations using the existing Warm reference. Choose **Subtle** or **Steady** for less variation. **Models** shows turn timing, interruptions, canceled drafts and context use. See [Phase 6 notes](docs/phase-6.md).
+In **Settings → Conversation**, choose **Natural** for everyday pauses, **Patient** for longer thinking pauses or **Quick** for shorter gaps. The **Expressive** default varies the delivery of the selected voice. [Listen to Warm](voices/warm-expression-preview.wav) saying the same line in normal, happy, excited, sad, angry and empathetic tones. You can ask for an acted emotion directly. Choose **Subtle** or **Steady** for less variation. **Models** shows turn timing, interruptions, canceled drafts and context use. See [Phase 6 notes](docs/phase-6.md).
 
 Story requests ask for a complete narrative. Saying “continue” asks Cadence to pick up from the last completed phrase. The maximum response lengths are 128 tokens for Brief, 384 for Standard and 640 for Detailed. These are upper bounds, so a long narrative can still reach its limit.
 

@@ -161,6 +161,27 @@ class ConversationTests(unittest.TestCase):
         self.assertIn("unhurried", pairs[1][1])
         self.assertIn("measured", pairs[2][1])
 
+    def test_mood_changes_inside_streamed_phrase(self):
+        words = ["[happy] You came! [sad] I missed you.", "[normal]", "Let's go."]
+        pairs = list(voiced_phrases(words))
+        self.assertEqual([text for text, _ in pairs], ["You came!", "I missed you.", "Let's go."])
+        self.assertIn("[happy]", pairs[0][1])
+        self.assertIn("[sad]", pairs[1][1])
+        self.assertIn("warm, relaxed", pairs[2][1])
+
+    def test_performance_tags_are_private_and_obey_intensity(self):
+        for mood in ("angry", "sad", "happy", "excited"):
+            line = [f"[{mood}] I can't believe it."]
+            for mode in ("Expressive", "Subtle", "Steady"):
+                (spoken, prompt), = voiced_phrases(line, mode)
+                self.assertEqual(spoken, "I can't believe it.")
+                self.assertEqual(f"[{mood}]" in prompt, mode == "Expressive")
+                self.assertIn("American English", prompt)
+                if mode == "Subtle":
+                    self.assertIn("slightly", prompt)
+                elif mode == "Steady":
+                    self.assertIn("warm, relaxed", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

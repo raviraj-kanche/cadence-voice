@@ -98,6 +98,27 @@ class StreamingTests(unittest.TestCase):
         self.assertIs(engine._tokens.call_args.args[1][0], features)
         engine.encoder.assert_not_called()
 
+    def test_tone_stays_in_prompt_only_for_retained_turns(self):
+        engine = Thinker.__new__(Thinker)
+        engine.reset_context()
+        engine.mx = None
+        engine.encode = Mock(return_value=np.ones(4))
+        engine.tokenizer = SimpleNamespace(encode=lambda s, **kw: list(s),
+                                           decode=lambda ids, **kw: "".join(ids))
+        engine._tokens = Mock(side_effect=[iter("[happy] Great news!"), iter([])])
+        response = list(engine.reply(1, np.ones(4), [], lambda: False))
+        self.assertEqual(response, ["[happy] Great news!"])
+        history = [(1, "Great news!")]
+        list(engine.reply(2, None, history, lambda: False))
+        messages = engine._tokens.call_args.args[0]
+        self.assertEqual(messages[-2], dict(role="assistant", content="[happy] Great news!"))
+        self.assertEqual(history, [(1, "Great news!")])
+        engine.recent([], True)
+        self.assertFalse(engine.delivery)
+        engine.delivery[3] = "sad"
+        engine.reset_context()
+        self.assertFalse(engine.delivery)
+
     def test_retry_only_before_publication(self):
         engine = Thinker.__new__(Thinker)
         engine.reset_context()
@@ -105,11 +126,12 @@ class StreamingTests(unittest.TestCase):
         engine.metric = Mock()
         def fail(*args, **kwargs):
             engine.history[8] = "speculative"
+            engine.delivery[8] = "happy"
             raise ValueError("invalid cache")
             yield
         engine._reply = Mock(side_effect=[fail(), iter(["recovered"])])
         self.assertEqual(list(engine.reply(8, np.ones(10), [], lambda:False, memory=[])), ["recovered"])
-        self.assertFalse(engine.history)
+        self.assertFalse(engine.history or engine.delivery)
         engine.metric.assert_called_once_with("stream_fallbacks")
 
         def late_failure():

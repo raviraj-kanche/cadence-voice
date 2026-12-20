@@ -60,16 +60,36 @@ DELIVERY = {
     "playful": "[with a playful smile, lively pace]",
     "clear": "[warm, clear and measured, careful enunciation]",
     "warm": "[warm, relaxed conversational tone]",
-    "excited": "[bright, delighted, rising energy, animated emphasis]",
+    "excited": "[excited] [delighted] [pitch up] [fast]",
+    "happy": "[happy] [smiling brightly] [pitch up]",
+    "sad": "[sad] [tearful] [trembling voice]",
+    "angry": "[angry] [furious] [volume up]",
     "curious": "[warm, interested, gently rising intonation]",
     "story": "[immersive storytelling, expressive rhythm, natural pauses]",
-    "empathy": "[tender and reassuring, soft, slow and sincere]",
+    "empathy": "[softly] [reassuring] [slow]",
 }
 SUBTLE = {"gentle": "gentle", "playful": "playful", "clear": "more measured",
           "excited": "brighter", "curious": "curious", "story": "more expressive",
-          "empathy": "softer"}
-STYLE = re.compile(r"\[(" + "|".join(DELIVERY) + r")\]\s*", re.I)
+          "empathy": "softer", "happy": "cheerful", "sad": "somber", "angry": "stern"}
+STYLE = re.compile(r"\[(" + "|".join(DELIVERY) + r"|normal)\]\s*", re.I)
 ACCENT = "[speaking American English with a standard US accent]"
+
+
+def delivery_segments(phrases):
+    # A short reaction and the next sentence may arrive together. Keep the
+    # second cue attached to its own words, even at a stream boundary.
+    for phrase in phrases:
+        if isinstance(phrase, MemoryCommand):
+            yield phrase
+            return
+        start = 0
+        for cue in STYLE.finditer(phrase):
+            before = phrase[start:cue.start()].strip()
+            if before:
+                yield before
+            start = cue.start()
+        if phrase[start:].strip():
+            yield phrase[start:].strip()
 
 
 def voiced_phrases(phrases, expression="Expressive", guard=None):
@@ -78,23 +98,32 @@ def voiced_phrases(phrases, expression="Expressive", guard=None):
     style = "warm"
     first = True
     transitions = 0
-    for phrase in phrases:
+    for phrase in delivery_segments(phrases):
         if isinstance(phrase, MemoryCommand):
             yield phrase
             return
         cue = STYLE.match(phrase)
         if cue and expression != "Steady":
             proposed = cue[1].lower()
+            if proposed == "normal":
+                proposed = "warm"
             if first or (expression == "Expressive" and transitions < 2 and proposed != style):
                 transitions += int(not first)
                 style = proposed
-        clean = guard.accept(STYLE.sub("", phrase).strip())
+        words = STYLE.sub("", phrase).strip()
+        if not words:
+            continue
+        clean = guard.accept(words)
         if clean:
             breath = " [inhale]" if expression == "Expressive" and first and style == "gentle" and len(clean) >= 45 else ""
             direction = DELIVERY[style]
             if expression == "Subtle" and style != "warm":
                 direction = f"[warm, relaxed, slightly {SUBTLE[style]}]"
-            yield clean, f"{ACCENT} {direction}{breath} {clean}"
+            # A long neutral accent instruction competes with emotional cues.
+            accent = ACCENT
+            if expression == "Expressive" and style in {"happy", "excited", "sad", "angry", "empathy"}:
+                accent = "[American English]"
+            yield clean, f"{accent} {direction}{breath} {clean}"
             first = False
         if guard.stopped:
             return
@@ -190,6 +219,7 @@ class Thinker:
         self.stream = None
         self.prepared = None
         self.history = {}
+        self.delivery = {}
         self.summary = ""
         self.compactions = deque(maxlen=12)
 
@@ -226,6 +256,7 @@ class Thinker:
             return kept[::-1]
         self.compactions.extend(reversed(evicted))
         self.history = {k:self.history[k] for k, _ in kept}
+        self.delivery = {k: self.delivery[k] for k, _ in kept if k in self.delivery}
         return kept[::-1]
 
     def stream_block(self, key, block, cancelled):
@@ -295,6 +326,7 @@ class Thinker:
         # Cache updates are destructive. Retry once from the original audio only
         # before publishing a phrase/tool, restoring any speculative evictions.
         saved_history = self.history.copy()
+        saved_delivery = self.delivery.copy()
         saved_compactions = self.compactions.copy()
         attempt = self._reply(key, pcm, history, cancelled, limit, **settings)
         try:
@@ -303,6 +335,7 @@ class Thinker:
             self.stream = self.prepared = None
             self.slot = FeatureSlot()
             self.history, self.compactions = saved_history, saved_compactions
+            self.delivery = saved_delivery
             if not cancelled():
                 if settings.get("memory") is not None:
                     self.metric("stream_fallbacks")
@@ -338,11 +371,17 @@ class Thinker:
             "Never guess a caller's name. Only address the caller by a confirmed Caller name note. "
             "Even a spoken introduction requires confirmation in Memory before use. "
             "Match the energy of the speaker without assuming how they feel. "
-            "Use a single optional delivery tag at the start of a sentence. Use [empathy] for comfort, "
-            "[playful] for humor, [excited] for celebration, [curious] for genuine interest, [story] for "
-            "storytelling and [clear] for instructions. Use [warm] for neutral delivery. Use tags only "
-            "when tone changes, at most twice after the opening. Never describe your tags or use other "
-            "stage directions. Say numbers naturally. Do not label the caller's emotions."))]
+            "Every spoken answer MUST begin with exactly one bracketed voice tag. "
+            "Choose [warm] for normal or neutral voice, [happy] for pleasant moments, [excited] for big news, "
+            "[sad] for sorrow, [empathy] for comfort or when the caller is upset or angry, "
+            "[angry] ONLY if explicitly asked to act angry or voicing an angry character, "
+            "[playful] for humor, [curious] for interest, [story] for narration or [clear] only for step-by-step explanations. "
+            "Honor an explicitly requested tone even when repeating an exact line. "
+            "If the caller is angry, respond calmly with [empathy]. Never direct anger at the caller. "
+            "Change tags only at sentence boundaries when the mood changes, at most twice. "
+            "Example response to good news: [excited] You did it! "
+            "Never describe the tags. Tool calls must start directly with the tool call, without a tag. "
+            "Say numbers naturally. Do not label the caller's emotions."))]
         if memory is not None:
             # Keep unrelated conversation summaries out of a scoped answer.
             # Preload summaries in the call, but select the requested period
@@ -408,7 +447,10 @@ class Thinker:
             content = "<|audio_start|>" + "<|audio_pad|>" * len(clip) + "<|audio_end|>"
             messages.append(dict(role="user", content=content))
             if answer:
-                messages.append(dict(role="assistant", content=answer))
+                # Untagged examples teach the model to stop selecting a mood
+                # after a few turns. Restore the opening cue only in its prompt.
+                cue = self.delivery.get(index, "warm")
+                messages.append(dict(role="assistant", content=f"[{cue}] {answer}"))
         if preparing:
             if not audio and self.stream is None:
                 return
@@ -428,6 +470,7 @@ class Thinker:
         tok = self.tokenizer
         pending = []
         tool = False
+        opening = True
         for token in self._tokens(messages, audio, cancelled, limit,
                                   use_prefix=memory is not None and not searched, turn=key):
             if cancelled():
@@ -444,6 +487,12 @@ class Thinker:
                 else:
                     yield "I couldn't process that memory request."
                 return
+            if opening and text.strip():
+                cue = STYLE.match(text.lstrip())
+                if cue:
+                    self.delivery[key] = cue[1].lower()
+                if cue or not text.lstrip().startswith("[") or "]" in text:
+                    opening = False
             if "<think>" in text or "<|" in text:
                 return
             # Keep clauses together for prosody. Split long sentences only at
