@@ -11,21 +11,19 @@
 
 <p align="center">
   <a href="#quick-start"><strong>Quick start</strong></a> &nbsp; · &nbsp;
-  <a href="voices/warm-expression-preview.wav"><strong>Voice demo</strong></a> &nbsp; · &nbsp;
+  <a href="docs/assets/cadence-demo.mp4?raw=true"><strong>Watch demo</strong></a> &nbsp; · &nbsp;
   <a href="docs/GUIDE.md">User guide</a> &nbsp; · &nbsp;
   <a href="benchmarks/competitive/README.md">Benchmarks</a> &nbsp; · &nbsp;
   <a href="docs/plans/README.md">Roadmap</a>
 </p>
 
-<a href="voices/warm-expression-preview.wav?raw=true">
-  <picture>
-    <source media="(max-width: 600px)" srcset="docs/assets/warm-mobile.svg">
-    <img src="docs/assets/warm.svg" width="100%" alt="Warm voice demo · normal, happy, excited, sad, angry and empathetic · 24 seconds">
-  </picture>
-</a>
+[![Watch the one-minute Cadence demo. A caller interrupts a story to turn an astronaut into a penguin.](docs/assets/cadence-demo.jpg)](docs/assets/cadence-demo.mp4?raw=true)
 
-<p align="center"><em>“I can’t believe you did that. I never saw it coming.”</em><br>
-One voice, six moods. <a href="voices/warm-expression-preview.wav?raw=true">Download the 24-second comparison</a> · 2 MB</p>
+<p align="center">
+  <a href="docs/assets/cadence-demo.mp4?raw=true"><strong>Watch or download the 60-second demo</strong></a> · MP4, 5 MB · <a href="docs/assets/cadence-demo.vtt">English captions</a>
+</p>
+
+The demo pairs a synthetic caller with real replies from Cadence on an M4 Max. Listen for the interruption at **0:23**, recall in a new call at **0:37**, and two ways of saying the same line at **0:45**. The animation follows edited excerpts from two calls using isolated test memory.
 
 ## Try interrupting it
 
@@ -42,6 +40,18 @@ Cadence keeps listening while it speaks. It can stop for a new question, let a q
 - **Your choice.** Turn on **Private** before a call to skip both reading and saving memories. Your custom instructions still apply.
 
 [How memory works](docs/GUIDE.md#local-memory) · [Voice and controls](docs/GUIDE.md#voice-and-controls) · [Interruption settings](docs/GUIDE.md#interruptions-and-listening-sounds)
+
+## Hear the Warm voice
+
+<a href="voices/warm-expression-preview.wav?raw=true">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/assets/warm-mobile.svg">
+    <img src="docs/assets/warm.svg" width="100%" alt="Warm voice demo · normal, happy, excited, sad, angry and empathetic · 24 seconds">
+  </picture>
+</a>
+
+<p align="center"><em>“I can’t believe you did that. I never saw it coming.”</em><br>
+One voice, six moods. <a href="voices/warm-expression-preview.wav?raw=true">Download the 24-second comparison</a> · 2 MB</p>
 
 ## Quick start
 
