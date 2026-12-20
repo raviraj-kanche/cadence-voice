@@ -632,6 +632,8 @@ class Thinker:
             'Use stable keys, e.g. "facts":{"coffee":{"text":"Prefers black coffee","category":"preference","importance":0.7,"confidence":0.95}}. '
             'Categories: fact, preference, plan, identity. Score importance and confidence 0 to 1. '
             'For uncertain facts or corrections set confidence below 0.8. '
+            'For silence, breathing, humming, unintelligible sounds or a bare acknowledgment, '
+            'return {"sensitive":false,"facts":{},"summary":""}. Never describe the audio itself. '
             'Skip small talk, greetings and temporary states. Leave summary empty except for meaningful '
             'discussions without facts. Never include names or uncertain details in summaries. '
             'Use "name" only when the caller explicitly states their own name or requests a form of address. '

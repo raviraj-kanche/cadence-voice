@@ -84,6 +84,27 @@ TRIVIAL = re.compile(r"\b(?:small talk|greetings?|greeted|pleasantries|casual ch
                      r"thanks|hello|goodbye|currently feeling|tired|hungry)\b|^(?:hi|hey|bye)\b", re.I)
 
 
+# Match descriptions of empty turns, not discussions about sounds or music.
+EMPTY_TURN = re.compile(
+    r"^(?:(?:the )?(?:user|caller|speaker) (?:gives?|gave|produces?|produced|makes?|made|"
+    r"offers?|offered|responds? with|replies with|utters?|uttered) )?(?:an? )?"
+    r"(?:(?:short|sharp|brief|single|low(?:-pitched)?|soft|drawn-out|unintelligible|"
+    r"muffled|murmured|non[- ]?verbal|offhand|quiet|simple|audible|huffing|conversational turn with a),? )*"
+    r"(?:hum(?:ming)?|murmur|utterance|exhalation|breath|sigh|cough|grunt|"
+    r"throat-clearing|hissing|vocal sound|affirmative (?:reply|response|hum)|acknowledg(?:e)?ment|mm[- ]?hmm?|uh[- ]?huh|yes|okay|ok)"
+    r"(?: sound)?(?: of (?:acknowledgment|a prior statement)| and a short spoken phrase)?"
+    r"(?:,? with no [^.]*|(?: is heard)? at the start of the audio)?[.!?]*$|"
+    r"^(?:user|caller) clears? their throat(?: at the start of the audio)?\.?$|"
+    r"^(?:user|caller) gives a brief, low-key reply indicating nothing significant is happening\.?$|"
+    r"^no (?:explicit )?(?:spoken )?(?:facts(?: or preferences)?|words|content|speech)"
+    r"(?: (?:were |was )?(?:stated|heard|detected|provided)(?: in the audio)?)?\.?$",
+    re.I)
+
+
+def conversation_summary(text):
+    return " · ".join(part for part in text.split(" · ") if not EMPTY_TURN.fullmatch(part.strip()))
+
+
 def priority(row, now):
     days = max(0, (now - datetime.fromisoformat(row["lastMentioned"]).replace(tzinfo=timezone.utc)).total_seconds()/86400)
     half = {"plan": 30, "summary": 14}.get(row["category"], 180)
@@ -287,6 +308,10 @@ class Store:
         rows = [dict(row) for row in self.db.execute("""SELECT id,kind,text,created,updated,
             category,importance,confidence,mentions,lastMentioned,confirmed,pinned,archived
             FROM memories ORDER BY pinned DESC,updated DESC""")]
+        # Retain original text for search, review and editing.
+        for row in rows:
+            if row["kind"] == "summary":
+                row["recentText"] = conversation_summary(row["text"])
         if include_pending:
             rows.extend(dict(row) for row in self.db.execute("""SELECT -p.id id,'pending' kind,
                 p.text,p.updated created,p.updated,p.category,p.importance,p.confidence,
@@ -322,10 +347,20 @@ class Store:
             "SELECT topic FROM memories WHERE kind='fact' AND archived=0 ORDER BY updated DESC LIMIT 64")]
 
     def _available(self, excluded):
-        return [r for r in self.db.execute("""SELECT * FROM memories WHERE archived=0
+        available = []
+        for row in self.db.execute("""SELECT * FROM memories WHERE archived=0
                 AND category!='identity' AND NOT(kind='fact' AND topic='name')
-                ORDER BY created DESC,id DESC""")
-                if r["kind"] != "summary" or r["topic"] not in excluded]
+                ORDER BY created DESC,id DESC"""):
+            if row["kind"] == "summary":
+                if row["topic"] in excluded:
+                    continue
+                text = conversation_summary(row["text"])
+                if not text:
+                    continue
+                if text != row["text"]:
+                    row = dict(row, text=text, vector=None)
+            available.append(row)
+        return available
 
     @staticmethod
     def _note(row):
@@ -343,7 +378,8 @@ class Store:
             label = conversation_words(row["topic"]) if fact else set()
             words = label | conversation_words(row["text"])
             overlap = len(terms & words) / max(1, len(terms))
-            similarity = float(vec @ np.frombuffer(row["vector"], np.float32))
+            vector = self.embed(row["text"]) if row["vector"] is None else np.frombuffer(row["vector"], np.float32)
+            similarity = float(vec @ vector)
             if not overlap and similarity < .32:
                 continue
             # Lexical matches take precedence. Preserve creation order on ties.
@@ -579,8 +615,8 @@ class Store:
             # Never duplicate a proposal or a correctable fact into call history.
             if not facts and data.get("summary") and not data.get("uncertain") and not target:
                 try:
-                    summary = clean(data["summary"], 160)
-                    if (any(p.search(summary) for p in (AFFECT, TRIVIAL, IDENTITY))
+                    summary = conversation_summary(clean(data["summary"], 160))
+                    if (not summary or any(p.search(summary) for p in (AFFECT, TRIVIAL, IDENTITY))
                             or metric(data.get("confidence", .85)) < .8
                             or data.get("meaningful") is False
                             or any(self.canonical(r[0]) in self.canonical(summary) for r in

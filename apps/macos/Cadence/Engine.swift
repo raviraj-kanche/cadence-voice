@@ -21,7 +21,7 @@ struct Snapshot: Decodable, Sendable {
 struct Note: Codable, Identifiable, Sendable {
     var id: Int
     var kind, text, created, updated: String
-    var category, current, lastMentioned: String?
+    var category, current, lastMentioned, recentText: String?
     var importance: Double?
     var confirmed, mentions, pinned, archived: Int?
     var pending: Bool { kind == "pending" }

@@ -21,6 +21,39 @@ class Policy(unittest.TestCase):
         self.store.db.close()
         self.store = Store(self.path, embed)
 
+    def test_audio_only_turns_do_not_displace_a_discussion(self):
+        topic = "Discussed the Bhagavad Gita and its verses."
+        self.store.record("call", output(summary=topic))
+        for noise in (
+            "A short, low, unintelligible murmured utterance with no clear discernible content.",
+            "User gives a short affirmative reply.",
+            "A single drawn-out humming sound with no spoken content or actionable details.",
+            "User produced a short, low-pitched non-verbal hum with no explicit spoken content.",
+            "A short, sharp huffing exhalation sound, with no spoken words or identifiable factual content.",
+            "User clears their throat at the start of the audio.",
+            "A brief, sharp hissing sound is heard at the start of the audio.",
+            "No explicit spoken facts or preferences were stated in the audio.",
+            "Mm-hmm.",
+        ):
+            self.assertFalse(self.store.record("call", output(summary=noise)).summary, noise)
+        self.assertEqual(self.store.items()[0]["text"], topic)
+        self.assertTrue(self.store.record("music", output(summary="Discussed humming as a vocal exercise.")).summary)
+
+    def test_old_noise_filtered_without_changing_originals(self):
+        noise = "User gives a short affirmative reply."
+        topic = "Discussed ocean currents."
+        original = noise + " · " + topic
+        with self.store.db:
+            self.store._put("summary", "mixed", original)
+            self.store._put("summary", "empty", noise)
+        self.restart()
+        previews = {r["text"]: r["recentText"] for r in self.store.items()}
+        self.assertEqual(previews, {noise: "", original: topic})
+        for notes in (self.store.open(), self.store.recall("ocean"),
+                      self.store.lookup("", period="last_call")["notes"]):
+            self.assertIn(topic, str(notes))
+            self.assertNotIn(noise, str(notes))
+
     def test_reinforcement_across_distinct_calls(self):
         value = output({"coffee": dict(text="Black coffee", category="preference",
                                        importance=.7, confidence=.95)})

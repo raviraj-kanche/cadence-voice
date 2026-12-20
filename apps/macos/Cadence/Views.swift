@@ -12,6 +12,9 @@ struct Root: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let recent = session.notes.lazy.filter {
+            $0.kind == "summary" && $0.archived != 1 && !($0.recentText ?? $0.text).isEmpty
+        }.prefix(5)
         NavigationSplitView {
             VStack(alignment: .leading,spacing: 16) {
                 HStack(spacing:12) {
@@ -26,17 +29,17 @@ struct Root: View {
                             Image(systemName:page.icon).foregroundStyle(session.page == page ? Color.mint : Color.primary)
                         }.font(.system(size:15)).padding(.vertical,8).tag(page)
                     }
-                    if !session.privateCall && session.notes.contains(where: { $0.kind == "summary" && $0.archived != 1 }) {
+                    if !session.privateCall && !recent.isEmpty {
                         Section("Recent") {
-                            ForEach(session.notes.filter { $0.kind == "summary" && $0.archived != 1 }.prefix(5)) { note in
+                            ForEach(Array(recent)) { note in
                                 Button {
                                     session.search = note.text
                                     session.page = .memory
                                 } label: {
-                                    Label { Text(verbatim:note.text).lineLimit(1) } icon: {
+                                    Label { Text(verbatim:note.recentText ?? note.text).lineLimit(1) } icon: {
                                         Image(systemName:"clock").foregroundStyle(.secondary)
                                     }
-                                }.buttonStyle(.plain).help(note.text)
+                                }.buttonStyle(.plain).help(note.recentText ?? note.text)
                             }
                         }
                     }
