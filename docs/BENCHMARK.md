@@ -246,3 +246,28 @@ For the acoustic check, use Chrome with the MacBook microphone and speakers sele
 ## Memory regression check
 
 With a 512 MiB reusable cache limit per MLX process, the voice worker ended at 5.2 GiB after 72 consecutive phrases in 84 seconds. Both other models stayed loaded and idle. Combined footprint sampled at output packets peaked at 51.6 GiB. A separate server termination check left zero child processes. The updated live server samples worker footprints every half second and unloads workers at 72 GiB. This threshold is a shutdown trigger and brief peaks can exceed it. The original 15-minute replay predates these changes.
+
+## Phase 6.7
+
+December 20, 2026 · M4 Max · 128 GB · synthetic calls and temporary SQLite databases. No physical microphone or speaker measurements.
+
+| Check | Observed result |
+| --- | --- |
+| Background titles | 30/30 short titles matched their synthetic topic on inspection. The fixtures are short, English and single-topic. |
+| Retrieval | 40/40 expected first results with local MiniLM. Includes 30 topic queries, eight date-filtered queries and two call positions. These are direct storage queries. |
+| Spoken recall | Four synthetic questions passed for the latest call, two calls ago, yesterday and human migration. The topic example appeared in the latest call. |
+| Cross-call continuation | A two-topic replay initially produced a recap or an incorrect denial. After resolving the last thread explicitly, Cadence explained the formation of Saturn’s rings. After deletion, it reported no matching summary. |
+| Native playback simulation | The Swift protocol check returned 56 for seven times eight. The story replay interrupted after Pip’s introduction, flushed after 684 ms and completed 15 continuation phrases about Pip. |
+| Repeat detection | Local MiniLM scored opposite actions above 0.95. A second content check preserved opened/closed and top/bottom. It stopped three clear paraphrases and allowed two borderline rewordings in a seven-pair probe. |
+| Automated regression | 97 Python tests passed with all three switches on and again with them off. Browser memory and Swift session checks passed. |
+
+### First returned audio
+
+Five synthetic questions per mode per configuration. The clock starts when the replay sends the 320 ms packet containing the final audible caller sample and stops on the first received audio packet. Starting at the later thinking event gave a misleading 1 ms median because playback could already be buffered.
+
+| Mode | Switches off | Switches on | Median change |
+| --- | --- | --- | --- |
+| Normal | 677, 680, 999, 1000, 999 ms | 677, 677, 1000, 1001, 1005 ms | 999 → 1000 ms (+1 ms) |
+| Private | 683, 677, 1001, 1007, 1007 ms | 677, 677, 999, 1003, 1026 ms | 1001 → 999 ms (−2 ms) |
+
+This small development comparison passed the 50 ms regression budget. It predates the final continuation and opposite-action adjustments. Packet timing is coarse and excludes speaker delay. Real-room conversation quality still needs a listening check.

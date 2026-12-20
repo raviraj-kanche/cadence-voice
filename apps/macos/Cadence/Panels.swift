@@ -44,7 +44,8 @@ struct MemoryView: View {
     var filtered: [Note] {
         session.notes.filter { note in
             filter == note.section &&
-                (session.search.isEmpty || note.text.localizedCaseInsensitiveContains(session.search))
+                (session.search.isEmpty || note.text.localizedCaseInsensitiveContains(session.search) ||
+                 note.title?.localizedCaseInsensitiveContains(session.search) == true)
         }
     }
     var body: some View {
@@ -71,6 +72,9 @@ struct MemoryView: View {
                         Label((note.category ?? note.kind).capitalized,systemImage:note.pinned == 1 ? "pin.fill" : "note.text")
                         Text(note.detail).font(.caption).foregroundStyle(.secondary)
                         if let current = note.current { Text("Current · \(current)").foregroundStyle(.secondary) }
+                        if let title = note.title {
+                            Text(verbatim: title).font(.headline)
+                        }
                         Text(verbatim:note.text).textSelection(.enabled)
                         HStack {
                             if note.pending {

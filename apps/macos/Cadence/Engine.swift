@@ -10,7 +10,7 @@ struct Snapshot: Decodable, Sendable {
     var workers: [String: Double]
     var error, memory_warning, atd_backend: String
     var jobs_pending, jobs_processed: Int
-    var jobs_saved, jobs_skipped: Int?
+    var jobs_saved, jobs_skipped, title_revision: Int?
     var memory_status: String?
     var saveLabel: String {
         jobs_pending > 0 ? "Saving…" : memory_status ?? ""
@@ -21,7 +21,7 @@ struct Snapshot: Decodable, Sendable {
 struct Note: Codable, Identifiable, Sendable {
     var id: Int
     var kind, text, created, updated: String
-    var category, current, lastMentioned, recentText: String?
+    var category, current, lastMentioned, recentText, title: String?
     var importance: Double?
     var confirmed, mentions, pinned, archived: Int?
     var pending: Bool { kind == "pending" }

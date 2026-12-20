@@ -37,7 +37,7 @@ Cadence keeps listening while it speaks. It can stop for a new question, let a q
 ### What stays on your Mac
 
 - **Your voice.** Fish hears speech directly, without a separate transcription step. Cadence keeps call audio out of persistent memory.
-- **Your conversations.** Normal calls can save facts, preferences, plans and short summaries locally. Ask about your last call, search by topic or review suggested corrections in **Memory**.
+- **Your conversations.** Normal calls can save facts, preferences, plans and short summaries locally. Search titles in **Memory**, ask “What did we discuss yesterday?” or say “Continue where we left off.” Cadence uses saved summaries, so it can miss details. [How recall and repetition checks work](docs/plans/phase-6.7-conversational-intelligence.md)
 - **Your choice.** Turn on **Private** before a call to skip both reading and saving memories. Your custom instructions still apply.
 
 [How memory works](docs/GUIDE.md#local-memory) · [Voice and controls](docs/GUIDE.md#voice-and-controls) · [Interruption settings](docs/GUIDE.md#interruptions-and-listening-sounds)

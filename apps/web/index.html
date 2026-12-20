@@ -99,7 +99,7 @@ function showNotes() {
     const identity = note.category === 'identity'
     const section = identity ? 'identity' : pending ? 'pending' : 'saved'
     if (filter !== section && !(section === 'saved' && filter === note.kind)) continue
-    if (!note.text.toLowerCase().includes(query)) continue
+    if (!note.text.toLowerCase().includes(query) && !note.title?.toLowerCase().includes(query)) continue
     const row = document.createElement('article')
     const content = document.createElement('div')
     const stamp = document.createElement('small')
@@ -109,6 +109,11 @@ function showNotes() {
     stamp.title = 'Created ' + new Date(note.created).toLocaleString()
     const text = document.createElement('p')
     text.textContent = note.text
+    if (note.title) {
+      const heading = document.createElement('strong')
+      heading.textContent = note.title
+      content.append(heading,document.createElement('br'))
+    }
     content.append(stamp,text)
     row.append(content)
     if (note.current) {
@@ -384,7 +389,8 @@ async function poll() {
     $('memoryWarning').textContent = [info.test_memory ? 'Test session · Temporary memory only' : '',
       $('privateCall').checked ? '' : info.memory_warning,
       $('privateCall').checked ? '' : (info.jobs_pending ? 'Saving…' : info.memory_status)].filter(Boolean).join(' · ')
-    if ($('memoryPanel').open && info.jobs_processed !== window.lastProcessed) manage()
+    if ($('memoryPanel').open && (info.jobs_processed !== window.lastProcessed || info.title_revision !== window.lastTitleRevision)) manage()
+    window.lastTitleRevision = info.title_revision
     window.lastProcessed = info.jobs_processed
     $('memory').textContent = 'Models '+info.memory+' GiB · peak '+info.peak
     $('memory').title = Object.entries(info.workers).map(([name,value]) => name+' '+value+' GiB').join(' · ')

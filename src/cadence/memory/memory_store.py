@@ -14,6 +14,8 @@ import tempfile
 
 import numpy as np
 
+from src.cadence import features
+
 HOME = Path.home() / "Library/Application Support/Cadence"
 WARNING = "A memory operation failed. Calls can continue. Verify saved details in Memory."
 BLOCK = re.compile(
@@ -141,7 +143,7 @@ PERIOD_PATTERNS = (
     ("last_call", r"\b(?:last|previous|prior|latest|most recent) (?:call|time|conversation|discussion|chat|session)\b"),
     ("history", r"\b(?:when did we|previous calls|prior conversations|past conversations|call history)\b"),
 )
-PERIODS = {key for key, _ in PERIOD_PATTERNS}
+PERIODS = {key for key, _ in PERIOD_PATTERNS} | ({"resume"} if features.CONTINUITY else set())
 
 
 def lookup_intent(query, period=""):
@@ -182,10 +184,10 @@ class Store:
         self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute("PRAGMA foreign_keys=ON")
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 7:
+        if version > 8:
             raise ValueError("Unsupported memory version")
-        if existed and version < 7:
-            fd, backup = tempfile.mkstemp(prefix="pre-phase-6.3-" if version == 6 else "pre-phase-6-", suffix=".sqlite3", dir=directory)
+        if existed and version < 8:
+            fd, backup = tempfile.mkstemp(prefix={7: "pre-phase-6.7-", 6: "pre-phase-6.3-"}.get(version, "pre-phase-6-"), suffix=".sqlite3", dir=directory)
             os.close(fd)
             copy = sqlite3.connect(backup)
             try:
@@ -213,6 +215,14 @@ class Store:
 
         if version < 7:
             self._migrate()
+        if version < 8:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                if "title" not in {r[1] for r in self.db.execute("PRAGMA table_info(memories)")}:
+                    self.db.execute("ALTER TABLE memories ADD COLUMN title TEXT")
+                self.db.execute("""CREATE TRIGGER IF NOT EXISTS clear_title AFTER UPDATE OF text ON memories
+                    WHEN OLD.text != NEW.text BEGIN UPDATE memories SET title=NULL WHERE id=NEW.id; END""")
+                self.db.execute("PRAGMA user_version=8")
 
     def _migrate(self):
         with self.db:
@@ -304,12 +314,44 @@ class Store:
             else:
                 self.db.execute("INSERT INTO reviewed VALUES (?,?,?)", (*sorted((a,b)), action))
 
+    def next_title(self):
+        for row in self.db.execute("""SELECT id,updated,text FROM memories
+                WHERE kind='summary' AND archived=0 AND title IS NULL ORDER BY updated DESC"""):
+            text = conversation_summary(row["text"])
+            if text and not any(p.search(text) for p in (IDENTITY, BLOCK, TRIVIAL)):
+                return row["id"], row["updated"], text
+
+    def save_title(self, ident, updated, candidate):
+        # Empty string records a failed attempt. Never overwrite a later edit.
+        with self.db:
+            row = self.db.execute("""SELECT text FROM memories WHERE id=? AND updated=?
+                AND kind='summary' AND archived=0 AND title IS NULL""", (ident, updated)).fetchone()
+            if not row:
+                return False
+            text = conversation_summary(row["text"])
+            try:
+                title = clean(candidate.strip().strip('"“”').rstrip("."), 80)
+                shorter = re.sub(r" discussions?$", "", title, flags=re.I)
+                if len(shorter.split()) >= 3:
+                    title = shorter
+                words = re.findall(r"\w+", title)
+                if (not 3 <= len(words) <= 7 or re.search(r"[<>#{}\[\]]", title)
+                        or re.search(r"\b(user|caller|assistant|summary|title)\b", title, re.I)
+                        or IDENTITY.search(title) or not conversation_words(title) & conversation_words(text)):
+                    raise ValueError()
+            except (ValueError, AttributeError):
+                title = ""
+            self.db.execute("UPDATE memories SET title=? WHERE id=?", (title, ident))
+            return bool(title)
+
     def items(self, include_pending=False):
-        rows = [dict(row) for row in self.db.execute("""SELECT id,kind,text,created,updated,
+        rows = [dict(row) for row in self.db.execute("""SELECT id,kind,text,title,created,updated,
             category,importance,confidence,mentions,lastMentioned,confirmed,pinned,archived
             FROM memories ORDER BY pinned DESC,updated DESC""")]
         # Retain original text for search, review and editing.
         for row in rows:
+            if not features.TITLES or not row["title"]:
+                row.pop("title")
             if row["kind"] == "summary":
                 row["recentText"] = conversation_summary(row["text"])
         if include_pending:
@@ -395,7 +437,7 @@ class Store:
     def lookup(self, query, excluded=(), period="", now=None, preloaded=()):
         now = now or datetime.now(timezone.utc)
         period, topic = lookup_intent(query, period)
-        if period == "last_call" and not topic:
+        if period == "last_call" and not topic and not features.CONTINUITY:
             for note in preloaded:
                 if note.startswith("Latest saved "):
                     saved = note.removeprefix("Latest saved ")
@@ -409,6 +451,11 @@ class Store:
             return dict(period="subject", quality="match" if result else "none", notes=result)
         available = self._available(excluded)
         rows = [r for r in available if r["kind"] == "summary"]
+        if period == "resume":
+            # A generic continuation should not replay dates or unrelated topics.
+            thread = rows[0]["text"].split(" · ")[-1] if rows else ""
+            return dict(period=period, quality="match" if thread else "none",
+                        notes=[thread] if thread else [], last_thread=thread)
         if period in ("last_call", "two_calls_ago"):
             rows = rows[:1] if period == "last_call" else rows[1:2]
         elif period in ("yesterday", "last_week", "today"):
@@ -430,6 +477,10 @@ class Store:
                 matches, _ = self._rank(facts, topic, now)
                 result["facts"] = [self._note(r) for r in matches[:3]]
         if rows and period in ("last_call", "two_calls_ago"):
+            if features.CONTINUITY:
+                # The final accepted fragment is the last known discussion,
+                # never an inferred transcript or the assistant's next line.
+                result["last_thread"] = rows[0]["text"].split(" · ")[-1]
             when = datetime.fromisoformat(rows[0]["created"]).astimezone()
             result["saved_date"] = f"{when:%B} {when.day}, {when.year}"
         return result
@@ -613,9 +664,17 @@ class Store:
                 written += 1
 
             # Never duplicate a proposal or a correctable fact into call history.
-            if not facts and data.get("summary") and not data.get("uncertain") and not target:
+            # A separate discussion can coexist with an accepted fact. Reject
+            # corrections, uncertainty, personal assertions and shared subjects.
+            mixed = (features.CONTINUITY and facts and written and not pending and not rejected
+                     and not data.get("rename") and "name" not in entries)
+            if (not facts or mixed) and data.get("summary") and not data.get("uncertain") and not target:
                 try:
                     summary = conversation_summary(clean(data["summary"], 160))
+                    if mixed and (re.search(r"\b(?:my|their|prefers?|likes?|plans?|owns?|lives?|works?|wants?)\b", summary, re.I)
+                                  or any(conversation_words(summary) & conversation_words(k + " " + v[0])
+                                         for k, v in entries.items())):
+                        raise ValueError()
                     if (not summary or any(p.search(summary) for p in (AFFECT, TRIVIAL, IDENTITY))
                             or metric(data.get("confidence", .85)) < .8
                             or data.get("meaningful") is False
@@ -628,7 +687,9 @@ class Store:
                     row = self.db.execute("SELECT text FROM memories WHERE kind='summary' AND topic=?",
                                           (session,)).fetchone()
                     parts = row[0].split(" · ") if row else []
-                    if summary not in parts:
+                    if summary not in parts or (features.CONTINUITY and parts[-1] != summary):
+                        if summary in parts:
+                            parts.remove(summary)
                         parts.append(summary)
                         while len(" · ".join(parts)) > 480:
                             parts.pop(0)

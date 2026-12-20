@@ -21,6 +21,10 @@ struct SessionCheck {
         let rows = try JSONDecoder().decode([Note].self, from: Data(fixture.utf8))
         precondition(rows.map(\.section) == ["Identity", "Needs Review", "Saved"])
         precondition(rows[0].current == "Kai" && rows[2].detail.contains("3 calls"))
+        let titled = #"{"id":4,"kind":"summary","text":"Original","title":"Ocean Currents and Tides","created":"","updated":""}"#
+        let summary = try JSONDecoder().decode(Note.self, from: Data(titled.utf8))
+        precondition(summary.title == "Ocean Currents and Tides" && summary.text == "Original")
+        precondition(rows[0].title == nil)
         let model = Session()
         model.notes = [Note(id: 1, kind: "summary", text: "Example", created: "", updated: "")]
         model.history = ["Last response"]

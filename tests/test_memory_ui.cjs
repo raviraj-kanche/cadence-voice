@@ -41,3 +41,8 @@ click(section('identity'), 'Confirm')
 assert.deepEqual(action, ['confirm', -2, 'Jo'])
 assert.ok(section('identity', true).slice(1).every(button => button.disabled))
 console.log('Browser memory sections, actions and call lock passed.')
+notes.push({id: 4, kind:'summary', title:'Ocean Currents and Tides', text:'A conversation about waves.'})
+elements.searchNotes.value = 'currents'
+const titled = section('saved')[0].children
+assert.equal(titled[0].textContent, notes.at(-1).title)
+assert.equal(titled.at(-1).textContent, notes.at(-1).text)

@@ -36,6 +36,7 @@ async def test():
         onset = None
         until = 0
         heard = []
+        opening = []
         try:
             async with asyncio.timeout(120):
                 while True:
@@ -68,13 +69,18 @@ async def test():
                         print("Continuation" if resumed else "Opening", len(text.split()), "words", flush=True)
                         if resumed:
                             heard.append(text)
-                        elif not onset:
+                        else:
+                            opening.append(text)
+                        if not resumed and not onset:
                             onset = now
                             mic.extend(follow)
                     if playing and done and until <= now:
                         await control("playing", value=False)
                         playing = False
                         assert resumed and len(" ".join(heard).split()) >= 20, "Reply ended too soon"
+                        assert heard[0].casefold() != opening[0].casefold(), "Story restarted"
+                        print("Heard before interruption:", *opening)
+                        print("Heard after interruption:", *heard)
                         print("Completed", len(heard), "phrases")
                         return
         finally:

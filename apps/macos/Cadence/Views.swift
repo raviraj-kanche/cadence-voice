@@ -36,7 +36,7 @@ struct Root: View {
                                     session.search = note.text
                                     session.page = .memory
                                 } label: {
-                                    Label { Text(verbatim:note.recentText ?? note.text).lineLimit(1) } icon: {
+                                    Label { Text(verbatim:note.title ?? note.recentText ?? note.text).lineLimit(1) } icon: {
                                         Image(systemName:"clock").foregroundStyle(.secondary)
                                     }
                                 }.buttonStyle(.plain).help(note.recentText ?? note.text)

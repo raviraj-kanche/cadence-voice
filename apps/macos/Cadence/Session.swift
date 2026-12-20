@@ -92,6 +92,7 @@ final class Session {
     private var startedMonitor = false
     private var memoryRequest = 0
     private var lastJobs = -1
+    private var lastTitleRevision: Int?
 
     func monitor() {
         guard !startedMonitor else { return }
@@ -101,7 +102,9 @@ final class Session {
             if prefs.autoLoad && engine.snapshot == nil && engine.problem.isEmpty { engine.load(prefs.backend) }
             while !Task.isCancelled {
                 await engine.poll()
-                if let status = engine.snapshot, status.loaded, lastJobs != status.jobs_processed {
+                if let status = engine.snapshot, status.loaded,
+                   lastJobs != status.jobs_processed || lastTitleRevision != status.title_revision {
+                    lastTitleRevision = status.title_revision
                     lastJobs = status.jobs_processed
                     await memory()
                 }

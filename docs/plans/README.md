@@ -1,6 +1,6 @@
 # Cadence phase roadmap
 
-Snapshot through Phase 6.6 · December 20, 2026
+Snapshot through Phase 6.7 · December 20, 2026
 
 “Implemented” means the feature landed in Git. Live listening and performance goals are tracked separately. Original plans preserve the goals at the time. Reconstructions summarize the implementation using current repository paths. The first commit covers Phases 1 and 2 together.
 
@@ -22,6 +22,7 @@ Snapshot through Phase 6.6 · December 20, 2026
 | [6.4.5 · Conversation continuity testing](phase-6.4.5-continuity.md) | Proposed | Proposal |
 | [6.5 · Conversational memory recall](phase-6.5-conversation-recall.md) | Implemented | Reconstruction |
 | [6.6 · Competitive benchmarking and optimization](phase-6.6-competitive-benchmarking.md) | Partial · three engines tested | Plan and results |
+| [6.7 · Conversation titles, continuity and repeat protection](phase-6.7-conversational-intelligence.md) | Implemented locally | Plan and results |
 
 ## Where to resume
 

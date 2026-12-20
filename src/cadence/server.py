@@ -116,6 +116,7 @@ class Pool:
                     repeat_stops=self.repeat_stops, voice_limits=self.voice_limits,
                     jobs_pending=self.memory.pending if self.memory else 0,
                     jobs_processed=self.memory.processed if self.memory else 0,
+                    title_revision=getattr(self.memory, "title_revision", 0),
                     jobs_saved=self.memory.saved if self.memory else 0,
                     jobs_skipped=self.memory.skipped if self.memory else 0,
                     memory_status=self.memory.status if self.memory else "",
@@ -597,6 +598,8 @@ def serve(pool, no_browser=False):
                 await call.finish_call()
             finally:
                 pool.call = None
+                if mode != "private":
+                    pool.memory.spawn(pool.memory.title_when_idle())
                 for role in ("atd", "thinker", "voice"):
                     pool.queues[role].put((0, None))
 

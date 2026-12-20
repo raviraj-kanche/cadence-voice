@@ -75,13 +75,23 @@ run(parse_args(["--no-browser", *sys.argv[2:]]), Path(sys.argv[1]))
 
 async def call(text, private=False, timings=None):
     mode = "private" if private else "test"
-    samples = bytes(32000) + question(text) + bytes(32000*4)
+    import numpy as np
+    speech = question(text)
+    # The server may emit "thinking" and buffered audio together. Measure
+    # from delivery of the packet containing the caller's last audible sample.
+    audible = np.flatnonzero(np.abs(np.frombuffer(speech, "<i2").astype(int)) > 300)
+    end_byte = 32000 + 2 * (int(audible[-1]) + 1)
+    delivered = None
+    samples = bytes(32000) + speech + bytes(32000*4)
     async with connect("ws://127.0.0.1:8765/call?memory="+mode, origin=URL) as ws:
         async def send():
+            nonlocal delivered
             offset = 0
             while offset < len(samples):
                 size = 10240 if offset else 10720
                 await asyncio.sleep(size/32000)
+                if offset < end_byte <= offset + size:
+                    delivered = time.monotonic()
                 await ws.send(samples[offset:offset+size].ljust(size, b"\0"))
                 offset += size
         sender = asyncio.create_task(send())
@@ -97,7 +107,8 @@ async def call(text, private=False, timings=None):
                         confirmed = time.monotonic()
                     if msg["type"] == "audio" and confirmed is not None:
                         if timings is not None:
-                            timings.append(round(1000*(time.monotonic()-confirmed)))
+                            assert delivered is not None
+                            timings.append(round(1000*(time.monotonic()-delivered)))
                         confirmed = None
                     if msg["type"] == "audio" and msg["text"]:
                         spoken.append(msg["text"])

@@ -3,6 +3,7 @@ import asyncio
 import json
 from src.cadence import native_access
 from uuid import uuid4
+from src.cadence import features
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -16,11 +17,13 @@ class Service:
         self.db = Memory(directory)
         self.pending = 0
         self.processed = self.saved = self.skipped = 0
+        self.title_revision = 0
         self.last_result = ""
         self.failures = 0
         self._warnings = {}
         self.last_failure = ""
         self.tasks = set()
+        self.titling = False
 
     @property
     def warning(self):
@@ -47,6 +50,7 @@ class Service:
             "lookup": "Memory search failed. Please try again.",
             "forget": "A memory could not be removed. Check Memory before retrying.",
             "list": "Could not load memories. Refresh the Memory tab.",
+            "title": "Titles are unavailable. Saved summaries are still accessible.",
         }.get(operation, "Memory change failed. Check the Memory tab.")
         if operation == "record" and isinstance(error, json.JSONDecodeError):
             message = "One turn could not be summarized. Check Memory for missing details."
@@ -80,7 +84,41 @@ class Service:
         call.audio = None
         self.pending += 1
 
+    async def title_when_idle(self):
+        # At most one short text job. New calls and edits always win.
+        if not features.TITLES or self.titling or self.pool.call or self.pending:
+            return
+        self.titling = True
+        epoch = self.db.epoch
+        try:
+            row = await self.db.run("next_title", epoch=epoch)
+            if row and not self.pool.call and not self.pending and epoch == self.db.epoch:
+                ident, updated, text = row
+                self.pool.queues["thinker"].put(((epoch, "title", ident, updated), {"title": text}))
+                return
+        except Exception as exc:
+            self.warn("title", exc)
+        self.titling = False
+
+    async def finish_title(self, job, output):
+        epoch, _, ident, updated = job
+        try:
+            async with self.db.lock:
+                if epoch == self.db.epoch and not self.pool.call:
+                    if await self.db.run("save_title", ident, updated, output, epoch=epoch):
+                        self.title_revision += 1
+                    self.recovered("title")
+        except Exception as exc:
+            self.warn("title", exc)
+            return
+        finally:
+            self.titling = False
+        await self.title_when_idle()
+
     async def record(self, job, output):
+        if job[1] == "title":
+            await self.finish_title(job, output)
+            return
         epoch, session, key, lookup = job
         try:
             if epoch != self.db.epoch:
@@ -122,6 +160,7 @@ class Service:
         finally:
             self.processed += 1
             self.pending -= 1
+            await self.title_when_idle()
 
     def invalidate(self):
         self.last_result = ""
@@ -208,6 +247,8 @@ def routes(app, pool):
             action = "list"
             items = await service.db.run("items", True)
             service.recovered(action)
+            if features.TITLES and not pool.call:
+                service.spawn(service.title_when_idle())
             return JSONResponse(items, headers={"Cache-Control": "no-store"})
         except HTTPException:
             raise
