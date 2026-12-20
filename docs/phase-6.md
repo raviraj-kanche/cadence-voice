@@ -20,7 +20,7 @@ Extended context keeps the latest exchanges that fit an estimated 3,072-token hi
 
 When Fish recognizes a new turn, the Thinker prepares the history while the caller speaks. This pass produces no text, saves no memory and leaves earlier exchanges intact. At drafting time it reuses the prepared state once, only if the turn, token prefix and earlier audio features still match. Otherwise it processes the full prompt. Clear, hangup and memory invalidation reset this state.
 
-S2-Pro sends six codec frames initially, followed by another six. Packet sizes grow as playback gains a buffer. The voice reference, turn confirmation rules and 12-turn context limit stay the same. Existing installations can apply the streaming change offline with `python3 patch_speech.py` from the project root and a server restart. Fresh installations run it during setup.
+S2-Pro sends six codec frames initially, followed by another six. Packet sizes grow as playback gains a buffer. The voice reference, turn confirmation rules and 12-turn context limit stay the same. Existing installations can apply the streaming change offline with `python3 scripts/patch_speech.py` from the project root and a server restart. Fresh installations run it during setup.
 
 The replay measures confirmation to a simulated player’s acknowledgment. If audio is already waiting at confirmation, this measures mostly the local message round trip. It excludes the pause at the end of speech, device scheduling and time until a listener hears the first word.
 
@@ -38,4 +38,4 @@ To roll back, quit Cadence and stop any separate server. Preserve the current da
 
 ## Live acceptance
 
-With the built-in speakers and microphone and echo cancellation enabled, ask for a complete story. Try a brief “mm-hmm”, a cough and a laugh. Then interrupt with a question and ask to continue. Check continuity, intelligibility and whether the voice stays recognizable across a joke, good news and a request for comfort. Compare the results with [the automated measurements](../BENCHMARK.md). A playback acknowledgment measures software timing. It cannot measure when sound in the room stops.
+With the built-in speakers and microphone and echo cancellation enabled, ask for a complete story. Try a brief “mm-hmm”, a cough and a laugh. Then interrupt with a question and ask to continue. Check continuity, intelligibility and whether the voice stays recognizable across a joke, good news and a request for comfort. Compare the results with [the automated measurements](BENCHMARK.md). A playback acknowledgment measures software timing. It cannot measure when sound in the room stops.

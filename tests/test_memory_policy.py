@@ -5,8 +5,8 @@ import sqlite3
 import tempfile
 import unittest
 
-from memory_store import Store, priority
-from test_memory import embed, output
+from src.cadence.memory.memory_store import Store, priority
+from tests.test_memory import embed, output
 
 
 class Policy(unittest.TestCase):

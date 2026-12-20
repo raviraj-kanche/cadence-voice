@@ -6,7 +6,7 @@ global.AudioWorkletProcessor = class {
   port = {postMessage: data => events.push({...data, offset})}
 }
 global.registerProcessor = (name, ctor) => { Mic = ctor }
-require('./mic.js')
+require('../apps/web/mic.js')
 const mic = new Mic()
 mic.port.onmessage({data:1})
 function render(blocks, level) {

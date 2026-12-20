@@ -6,9 +6,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from server import Call, parse_args
-from thinker_stream import AudioBlock, BLOCK, OVERLAP, FeatureSlot, TurnStream
-from workers import Thinker
+from src.cadence.server import Call, parse_args
+from src.cadence.inference.thinker_stream import AudioBlock, BLOCK, OVERLAP, FeatureSlot, TurnStream
+from src.cadence.workers import Thinker
 
 
 class StreamingTests(unittest.TestCase):

@@ -4,7 +4,7 @@ import time
 import mlx.core as mx
 import numpy as np
 from fish_speech_mlx.dac_decoder import FishCodecDecoder, load_codec_weights
-from workers import PhraseDecoder, textured
+from src.cadence.workers import PhraseDecoder, textured
 
 
 def check():

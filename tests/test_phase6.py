@@ -9,9 +9,9 @@ from unittest import TestCase
 
 import numpy as np
 
-from memory_store import Store
-from server import Call
-from workers import Thinker, voiced_phrases
+from src.cadence.memory.memory_store import Store
+from src.cadence.server import Call
+from src.cadence.workers import Thinker, voiced_phrases
 
 
 def extract(facts=None, summary=""):

@@ -13,9 +13,9 @@ from collections import deque, namedtuple
 from pathlib import Path
 
 import numpy as np
-from memory_store import PERIODS
-from reply_guard import ReplyGuard, prompt_history, voice_budget
-from thinker_stream import AudioBlock, FeatureSlot
+from src.cadence.memory.memory_store import PERIODS
+from src.cadence.reply_guard import ReplyGuard, prompt_history, voice_budget
+from src.cadence.inference.thinker_stream import AudioBlock, FeatureSlot
 
 MemoryCommand = namedtuple("MemoryCommand", "action topic period", defaults=[""])
 MEMORY_TOOLS = [
@@ -109,7 +109,7 @@ class Detector:
         if backend == "torch":
             self._load_torch()
         else:
-            from mlx_atd import MlxAtd
+            from src.cadence.inference.mlx_atd import MlxAtd
             self.engine = MlxAtd(backend)
         self.engine.step(np.zeros(5360, np.float32))
         self.reset()
@@ -229,7 +229,7 @@ class Thinker:
         return kept[::-1]
 
     def stream_block(self, key, block, cancelled):
-        from thinker_stream import TurnStream
+        from src.cadence.inference.thinker_stream import TurnStream
         mx = self.mx
         if block.offset == 0:
             self.stream = TurnStream(key, self.encoder)
@@ -599,7 +599,7 @@ class Thinker:
             'return {"sensitive":false,"facts":{},"summary":""}.')
         content = "<|audio_start|>" + "<|audio_pad|>" * len(features) + "<|audio_end|>"
         messages = [dict(role="system", content=prompt), dict(role="user", content=content)]
-        from memory_store import parse_extraction
+        from src.cadence.memory.memory_store import parse_extraction
         # Reuse features and keep both attempts preemptible by live speech.
         for attempt, budget in enumerate((256, 384)):
             ids = []
@@ -743,7 +743,7 @@ class Voice:
         from fish_speech_mlx.e2e_pipeline import encode_reference
         import mlx.core as mx
         path = Path("models/speech").resolve()
-        voice = Path(__file__).resolve().parent / "voices" / (name + ".wav")
+        voice = Path(__file__).resolve().parents[2] / "voices" / (name + ".wav")
         transcript = voice.with_suffix(".txt").read_text().strip()
         codes = encode_reference(voice, transcript, path)["codes"]
         self.cache = prefill_voice(self.model, build_voice_prefix(mx.array(codes), transcript, self.tokenizer))

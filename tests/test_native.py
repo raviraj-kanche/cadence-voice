@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-import native_access
+from src.cadence import native_access
 
 
 class NativeAccessTests(TestCase):

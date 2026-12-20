@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import patch
 
 
-from memory_store import Store
-from test_memory import embed, output
-from workers import parse_memory_command
+from src.cadence.memory.memory_store import Store
+from tests.test_memory import embed, output
+from src.cadence.workers import parse_memory_command
 
 
 class Recall(unittest.TestCase):

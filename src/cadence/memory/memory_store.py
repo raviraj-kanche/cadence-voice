@@ -298,7 +298,7 @@ class Store:
     def embed(self):
         # Listing and deletion must work even when model files are missing.
         if self._embed is None:
-            from minilm import MiniLM
+            from src.cadence.memory.minilm import MiniLM
             model = MiniLM()
             self._embed = model
         return self._embed

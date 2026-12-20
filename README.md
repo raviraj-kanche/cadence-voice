@@ -4,6 +4,20 @@ A local, full-duplex speech-to-speech assistant for macOS. Speak into your Mac�
 
 Cadence runs Fish Realtime1-Mini and S2-Pro on Apple Silicon. The native SwiftUI app and the Chrome client share a local Python inference server. Once setup finishes, calls work offline without LM Studio, a cloud API, or an API key.
 
+## Project layout
+
+| Directory | Contents |
+| --- | --- |
+| [apps/macos](apps/macos/) · [apps/web](apps/web/) | Native Mac app and browser client |
+| [src/cadence](src/cadence/) | Local server, model workers, [inference](src/cadence/inference/) and [memory](src/cadence/memory/) |
+| [voices](voices/) | Voice references and matching text |
+| [tests](tests/) | Python and browser regression tests |
+| [scripts](scripts/) | Model validation, memory checks and setup utilities |
+| [benchmarks](benchmarks/) | Replay tools and measured results |
+| [docs](docs/) | [Performance notes](docs/BENCHMARK.md) and [plans](docs/plans/) |
+
+Run the commands below from the repository root. Keep local models and environments in place when updating an existing checkout.
+
 ## Native Mac app
 
 After [first-time setup](#first-time-setup), use macOS 15 or later and Xcode 16.2 or compatible. From this folder, build and open the app with
@@ -70,7 +84,7 @@ If the server is running in the background, open a terminal in the project direc
 pid=$(lsof -nP -tiTCP:8765 -sTCP:LISTEN)
 if [ -n "$pid" ] &&
    lsof -a -p "$pid" -d cwd -Fn | grep -Fxq "n$(pwd -P)" &&
-   ps -p "$pid" -o command= | grep -Eq '^([^ ]*/)?python[0-9.]* server\.py( |$)'; then
+   ps -p "$pid" -o command= | grep -Eq '^([^ ]*/)?python[0-9.]* -m src\.cadence\.server( |$)'; then
   kill -TERM "$pid"
 else
   echo "No matching Cadence server found. No signal sent."
@@ -173,7 +187,7 @@ Use `--atd-backend torch` to return to the previous PyTorch MPS BF16 detector. S
 
 ## Phase 6.4 Thinker options
 
-Both features are **enabled by default**. Open Cadence normally to start both automatically. The [Phase 6.4 replay](BENCHMARK.md) reused all 116 eligible encodings without playback gaps. Median synthesis reached 2.06× against a 2.2× release goal.
+Both features are **enabled by default**. Open Cadence normally to start both automatically. The [Phase 6.4 replay](docs/BENCHMARK.md) reused all 116 eligible encodings without playback gaps. Median synthesis reached 2.06× against a 2.2× release goal.
 
 Cadence adapts the [MLX-Audio Fish streaming approach](https://github.com/Neywa-Labs/mlx-audio/blob/main/mlx_audio/stt/models/fish_omni/README.md) to its existing 4-bit Thinker. It uses the locally installed weights and needs no additional runtime or database migration.
 
@@ -201,7 +215,7 @@ The default voice uses [warm.wav](voices/warm.wav) and its [matching transcript]
 | **Clear conversation** | Clears displayed replies and resets the active conversation context. |
 | **Voice rasp** | Adds a texture effect to subsequent phrases. The default is 0%. The browser remembers the setting for the warm voice. |
 
-[Warm preview](voices/warm-preview.wav) and [warm sample](voices/warm-sample.wav) are earlier generated examples. Only `voices/warm.wav` supplies the current voice reference. To change the speaker, place a WAV and matching same-name TXT transcript in [voices/](voices/), update the reference path in `Voice.__init__` in [workers.py](workers.py), and restart the server.
+[Warm preview](voices/warm-preview.wav) and [warm sample](voices/warm-sample.wav) are earlier generated examples. Only `voices/warm.wav` supplies the current voice reference. To change the speaker, place a WAV and matching same-name TXT transcript in [voices/](voices/), update the reference path in `Voice.__init__` in [workers.py](src/cadence/workers.py), and restart the server.
 
 ## How full duplex works
 
@@ -213,7 +227,7 @@ Audio flows in both directions at once. The assistant uses a cascade with an int
 | Response | [Realtime1-Mini Thinker](https://huggingface.co/pratikgx/realtime1-mini-thinker-mlx-4bit) · MLX 4-bit | Takes speech and conversation context as input and generates text phrases. |
 | Speech | [Fish Audio S2-Pro](https://huggingface.co/mlx-community/fish-audio-s2-pro-bf16) · MLX INT4 at load time | Synthesizes each phrase using the voice reference and streams audio to the active client. |
 
-[index.html](index.html) and [mic.js](mic.js) capture 16 kHz microphone audio and play 44.1 kHz replies. [server.py](server.py) coordinates the three worker processes over a local WebSocket. It can start drafting before a turn ends, holds audio until the turn is confirmed, and tells the client to discard queued audio on interruption.
+[index.html](apps/web/index.html) and [mic.js](apps/web/mic.js) capture 16 kHz microphone audio and play 44.1 kHz replies. [server.py](src/cadence/server.py) coordinates the three worker processes over a local WebSocket. It can start drafting before a turn ends, holds audio until the turn is confirmed, and tells the client to discard queued audio on interruption.
 
 The server binds to `127.0.0.1:8765`. Both clients send microphone audio to `/call` on that local server. [Model status](http://127.0.0.1:8765/status) reports readiness, errors, and memory use.
 
@@ -237,39 +251,39 @@ The server allows one listening sound per open turn with about 30 seconds betwee
 
 ## Performance on Apple Silicon
 
-The [Phase 6.3 replay](BENCHMARK.md) completed 116 replies without memory failures or playback underruns. The median confirmed-turn delay to simulated playback was 2 ms. Median detection (57 ms) and synthesis (2.1×) missed the 50 ms and 2.2× targets.
+The [Phase 6.3 replay](docs/BENCHMARK.md) completed 116 replies without memory failures or playback underruns. The median confirmed-turn delay to simulated playback was 2 ms. Median detection (57 ms) and synthesis (2.1×) missed the 50 ms and 2.2× targets.
 
-The [Phase 6 latency replay](BENCHMARK.md) ran for 30 minutes with 116 replies, 23 interruptions, no playback underruns and zero memory failures. The median delay from turn confirmation to simulated playback dropped from 593 ms to **2 ms** (95th percentile 237 ms). Cadence often has audio buffered by confirmation. These figures exclude turn detection and speaker output latency. Worker memory peaked at 31.4 GiB. Median detection was 40 ms and synthesis ran at 2.20× real time.
+The [Phase 6 latency replay](docs/BENCHMARK.md) ran for 30 minutes with 116 replies, 23 interruptions, no playback underruns and zero memory failures. The median delay from turn confirmation to simulated playback dropped from 593 ms to **2 ms** (95th percentile 237 ms). Cadence often has audio buffered by confirmation. These figures exclude turn detection and speaker output latency. Worker memory peaked at 31.4 GiB. Median detection was 40 ms and synthesis ran at 2.20× real time.
 
-For an existing Phase 6 checkout, run `python3 patch_speech.py` once and restart the engine to apply the smaller opening packets. Fresh installs include this step.
+For an existing Phase 6 checkout, run `python3 scripts/patch_speech.py` once and restart the engine to apply the smaller opening packets. Fresh installs include this step.
 
 Phase 4 measured **27.6 GiB idle** across the three Fish workers. The 15-minute memory replay completed 58 background jobs with no failures, 41 ms median detection, 2.20× median synthesis and 31.0 GiB peak worker memory. The Python server and MiniLM are outside the worker totals.
 
-In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three workers’ idle footprint from 33.8 GiB to **27.5 GiB**. In the short replay the median detector time fell from 109 ms to **41 ms**, and the server canceled playback after **355 ms**. The reply synthesized at 2.01× playback speed. A 15-minute replay processed all 2,812 frames with 58 replies, 11 interruptions, 30.7 GiB peak memory and a median synthesis speed of 2.18×. See [benchmark notes](BENCHMARK.md) for comparisons and test limits.
+In the Phase 3.5 baseline on a 128 GB M4 Max, MLX 4-bit ATD reduced the three workers’ idle footprint from 33.8 GiB to **27.5 GiB**. In the short replay the median detector time fell from 109 ms to **41 ms**, and the server canceled playback after **355 ms**. The reply synthesized at 2.01× playback speed. A 15-minute replay processed all 2,812 frames with 58 replies, 11 interruptions, 30.7 GiB peak memory and a median synthesis speed of 2.18×. See [benchmark notes](docs/BENCHMARK.md) for comparisons and test limits.
 
 ## Verification
 
 | Check | How to run | Output |
 | --- | --- | --- |
-| Microphone test | Run `node test_mic.cjs` with Node.js installed. | Checks the 80 ms trigger, release, noise bursts, and microphone frame sizes. |
-| Browser memory controls | Run `node test_memory_ui.cjs`. | Checks review, identity, pinning and call locks with a simulated DOM. |
+| Microphone test | Run `node tests/test_mic.cjs` with Node.js installed. | Checks the 80 ms trigger, release, noise bursts, and microphone frame sizes. |
+| Browser memory controls | Run `node tests/test_memory_ui.cjs`. | Checks review, identity, pinning and call locks with a simulated DOM. |
 | Conversation tests | Run `.venv/bin/python -m unittest discover` without loading any models. | Checks delivery cues, cancellation, overlap, and listening sounds. |
 | Native story continuation | With the normal server ready and idle, run `.venv/bin/python apps/macos/Tests/story.py`. | Uses private mode, synthetic speech and simulated playback to interrupt a story and check that the reply continues. |
 | Native integration | With the server stopped, run `.venv/bin/python apps/macos/Tests/LocalServer.py`. | Starts a disposable server, tests the Swift client, checks busy protection and unloads the models. |
-| Decoder comparison | Run `.venv/bin/python check_decoder.py` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |
-| Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmark.json) with detector and simulated interruption results. |
-| Early hangup | With the server stopped, run `.venv/bin/python check_memory.py --hangup`. | Checks immediate hangup, unload protection and persistence after restart with temporary memory. |
-| Memory restart test | Stop the server and run `.venv/bin/python check_memory.py --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |
-| Previous conversations | With the server stopped, run `.venv/bin/python check_memory.py --conversations`. | Exercises full summaries, two calls ago, yesterday and topic recall with spoken questions and temporary data. |
-| Older preference | With the server stopped, run `.venv/bin/python check_memory.py --search`. | Verifies that a spoken question can retrieve a fact outside the five-note preload. |
-| Thinker comparison | With Cadence stopped, run `.venv/bin/python check_streaming.py`. | Measures time to first token after input on five synthetic clip lengths, with all four configurations. |
-| Voice comparison | With Cadence stopped, run `.venv/bin/python check_streaming.py --live`. | Runs four 78-second WebSocket comparisons with disposable databases. |
-| 30-minute replay | Start `./start.sh --test-memory --no-browser`, leave it idle, then run `.venv/bin/python soak.py` in a second terminal. | Rewrites [soak.json](soak.json) with timing, queue, and reply statistics. |
+| Decoder comparison | Run `.venv/bin/python -m scripts.check_decoder` on an idle Mac with the server stopped. | Compares packet lengths, waveform error, and decoder time against full-prefix synthesis. |
+| Short replay | Stop the server, then run `./start.sh --check`. | Rewrites [benchmark.json](benchmarks/benchmark.json) with detector and simulated interruption results. |
+| Early hangup | With the server stopped, run `.venv/bin/python -m scripts.check_memory --hangup`. | Checks immediate hangup, unload protection and persistence after restart with temporary memory. |
+| Memory restart test | Stop the server and run `.venv/bin/python -m scripts.check_memory --timings`. | Uses a temporary database across two server lifetimes to test recall, private calls, correction, deletion and reply latency. |
+| Previous conversations | With the server stopped, run `.venv/bin/python -m scripts.check_memory --conversations`. | Exercises full summaries, two calls ago, yesterday and topic recall with spoken questions and temporary data. |
+| Older preference | With the server stopped, run `.venv/bin/python -m scripts.check_memory --search`. | Verifies that a spoken question can retrieve a fact outside the five-note preload. |
+| Thinker comparison | With Cadence stopped, run `.venv/bin/python -m scripts.check_streaming`. | Measures time to first token after input on five synthetic clip lengths, with all four configurations. |
+| Voice comparison | With Cadence stopped, run `.venv/bin/python -m scripts.check_streaming --live`. | Runs four 78-second WebSocket comparisons with disposable databases. |
+| 30-minute replay | Start `./start.sh --test-memory --no-browser`, leave it idle, then run `.venv/bin/python -m benchmarks.soak` in a second terminal. | Rewrites [soak.json](benchmarks/soak.json) with timing, queue, and reply statistics. |
 | Built-in audio | Start a real call in Chrome. Listen without speaking, say “mm-hmm” during a reply, then interrupt with a new question. | Check for self-triggering, unwanted stops, and how quickly the speakers actually go quiet. |
 
 The short replay and memory restart test use disposable memory. The 30-minute script refuses to connect to a personal server. Stop the test server and run `./start.sh` to return to personal memory.
 
-The earlier four-backend comparison matched all 26 reference decisions. Run `.venv/bin/python check_atd.py mlx-4bit` with the server stopped to check the default detector against speech, the recorded “mm-hmm” and context resets. Real-room echo suppression and audible interruption timing require a live test.
+The earlier four-backend comparison matched all 26 reference decisions. Run `.venv/bin/python -m scripts.check_atd mlx-4bit` with the server stopped to check the default detector against speech, the recorded “mm-hmm” and context resets. Real-room echo suppression and audible interruption timing require a live test.
 
 ## Troubleshooting
 

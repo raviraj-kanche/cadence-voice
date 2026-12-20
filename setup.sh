@@ -13,7 +13,7 @@ checkout() {
 checkout https://github.com/gafiatulin/fish-speech-mlx.git vendor/speech b0c8e534960b18cd40688a85f852a6cb56af066d
 checkout https://github.com/fishaudio/fish-realtime.git vendor/realtime 77c02fe7700a3cb8cfcd1a04fc7c3d2ada083429
 # Add cooperative cancellation at each codec frame in the pinned S2-Pro port.
-python3 patch_speech.py
+python3 scripts/patch_speech.py
 [[ -x .venv/bin/python ]] || uv venv --python 3.12 .venv
 [[ -x .atd/bin/python ]] || uv venv --python 3.12 .atd
 uv pip install --python .venv/bin/python 'mlx==0.32.4' 'mlx-lm==0.32.2' 'transformers==5.19.0' -e ./vendor/speech fastapi uvicorn websockets scipy soundfile

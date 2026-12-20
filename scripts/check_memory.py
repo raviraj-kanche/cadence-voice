@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 
 from websockets.asyncio.client import connect
-from benchmark import question
+from benchmarks.benchmark import question
 
 URL = "http://127.0.0.1:8765"
 
@@ -45,7 +45,7 @@ def server(directory, *flags):
             raise RuntimeError("Stop the existing Cadence server before the memory test")
     command = """import multiprocessing as mp,sys
 from pathlib import Path
-from server import run, parse_args
+from src.cadence.server import run, parse_args
 mp.set_start_method('spawn')
 run(parse_args(["--no-browser", *sys.argv[2:]]), Path(sys.argv[1]))
 """
@@ -117,7 +117,7 @@ async def call(text, private=False, timings=None):
 
 def check_hangup():
     """End immediately after the last word, before any reply can play."""
-    from native_access import TOKEN_FILE
+    from src.cadence.native_access import TOKEN_FILE
 
     async def speak():
         samples = bytes(32000) + question("Please remember that my favorite planet is Jupiter.")
@@ -157,7 +157,7 @@ def check_hangup():
 
 def check_search():
     """A target outside the five-note preload must be found by topic."""
-    from memory_store import Store
+    from src.cadence.memory.memory_store import Store
     with tempfile.TemporaryDirectory(prefix="cadence-search-") as directory:
         store = Store(directory)
         for i, (topic, value) in enumerate((
@@ -177,7 +177,7 @@ def check_search():
 
 
 def check_conversations():
-    from memory_store import Store
+    from src.cadence.memory.memory_store import Store
     from datetime import datetime, timedelta
     with tempfile.TemporaryDirectory(prefix="cadence-recall-") as directory:
         store = Store(directory)

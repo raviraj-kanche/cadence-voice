@@ -1,13 +1,13 @@
 """Local memory coordination. The event loop owns call state and invalidation."""
 import asyncio
 import json
-import native_access
+from src.cadence import native_access
 from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from memory_store import Memory, WARNING
+from src.cadence.memory.memory_store import Memory, WARNING
 
 
 class Service:
@@ -166,7 +166,7 @@ class Service:
             self.warn(action.lower(), exc)
             result = "I couldn't access my memory right now."
         if call.key == key:
-            from workers import voiced_phrases
+            from src.cadence.workers import voiced_phrases
             call.receive("phrase", key, next(voiced_phrases([result])))
             call.receive("done", key)
 

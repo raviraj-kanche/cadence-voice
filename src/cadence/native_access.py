@@ -3,7 +3,7 @@ import os
 import secrets
 from pathlib import Path
 
-TOKEN_FILE = Path(__file__).resolve().parent / ".cadence-native"
+TOKEN_FILE = Path(__file__).resolve().parents[2] / ".cadence-native"
 
 
 def publish():

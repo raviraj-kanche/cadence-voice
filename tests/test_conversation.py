@@ -4,8 +4,8 @@ from queue import Queue
 from types import SimpleNamespace
 import unittest
 
-from server import Call
-from workers import Detector, voiced_phrases
+from src.cadence.server import Call
+from src.cadence.workers import Detector, voiced_phrases
 
 
 class ConversationTests(unittest.TestCase):

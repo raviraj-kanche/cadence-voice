@@ -4,9 +4,9 @@ from queue import Queue
 from types import SimpleNamespace
 from unittest import TestCase
 
-from reply_guard import ReplyGuard, prompt_history, voice_budget
-from server import Call
-from workers import MemoryCommand, voiced_phrases
+from src.cadence.reply_guard import ReplyGuard, prompt_history, voice_budget
+from src.cadence.server import Call
+from src.cadence.workers import MemoryCommand, voiced_phrases
 
 
 class GuardTests(TestCase):

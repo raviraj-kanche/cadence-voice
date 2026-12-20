@@ -8,8 +8,8 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from check_memory import URL, manage, server, status
-from native_access import TOKEN_FILE
+from scripts.check_memory import URL, manage, server, status
+from src.cadence.native_access import TOKEN_FILE
 
 
 def unload(key, expected):

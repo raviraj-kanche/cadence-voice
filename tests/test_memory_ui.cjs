@@ -1,7 +1,7 @@
 // Exercise the browser memory controls without loading models or making requests.
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
-const script = fs.readFileSync('index.html', 'utf8').match(/<script>([\s\S]+?)<\/script>/)[1]
+const script = fs.readFileSync(require.resolve('../apps/web/index.html'), 'utf8').match(/<script>([\s\S]+?)<\/script>/)[1]
 new Function(script)
 function element() {
   return {children: [], value: '', append(...nodes) { this.children.push(...nodes) },

@@ -9,7 +9,7 @@ import soundfile as sf
 
 
 def check(backend):
-    from workers import Detector
+    from src.cadence.workers import Detector
     detector = Detector(backend)
     root = Path("models/atd/examples")
     pcm, rate = sf.read(root / "sample_speech.wav", dtype="float32")

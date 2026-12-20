@@ -6,9 +6,9 @@ import time
 
 import numpy as np
 
-from benchmark import question
-from thinker_stream import AudioBlock, BLOCK, OVERLAP
-from workers import Thinker
+from benchmarks.benchmark import question
+from src.cadence.inference.thinker_stream import AudioBlock, BLOCK, OVERLAP
+from src.cadence.workers import Thinker
 
 
 def sample(seconds):
@@ -82,8 +82,8 @@ def compare_live():
     import asyncio
     import tempfile
     from pathlib import Path
-    from check_memory import server, status
-    from soak import replay
+    from scripts.check_memory import server, status
+    from benchmarks.soak import replay
     for flags in (("--no-shared-encoding", "--no-streaming-thinker"),
                   ("--shared-encoding", "--no-streaming-thinker"),
                   ("--no-shared-encoding", "--streaming-thinker"), ("--shared-encoding", "--streaming-thinker")):

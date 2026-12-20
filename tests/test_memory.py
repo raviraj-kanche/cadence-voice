@@ -12,9 +12,9 @@ import unittest
 
 import numpy as np
 
-from memory_service import Service, routes
-from memory_store import Store
-from server import Call
+from src.cadence.memory.memory_service import Service, routes
+from src.cadence.memory.memory_store import Store
+from src.cadence.server import Call
 
 
 def embed(text):
@@ -184,7 +184,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
         self.enable()
         job = (0, "A", self.call.key, False)
-        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+        with patch("src.cadence.memory.memory_store.Store", side_effect=lambda d: Store(d, embed)):
             for value, expected in [(output(), "Skipped"), (output({"tea":"Likes tea"}), "Saved"),
                                     (output({"tea":"Likes tea"}), "Skipped"),
                                     (output(summary="A story"), "Saved"), ("{", "Failed")]:
@@ -220,7 +220,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
 
     def test_extraction_retries_only_invalid_json(self):
         from unittest.mock import Mock, patch
-        from workers import Thinker
+        from src.cadence.workers import Thinker
         engine = Thinker.__new__(Thinker)
         engine.mx = SimpleNamespace(array=np.array, eval=lambda _: None)
         engine.encoder = lambda x: x
@@ -303,7 +303,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.service.db.store)
         self.pool.call = None
         from unittest.mock import patch
-        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+        with patch("src.cadence.memory.memory_store.Store", side_effect=lambda d: Store(d, embed)):
             await self.service.db.run("record", "A", output({"coffee":"Black coffee"}))
         await self.service.db.run("record", "B", output({"drink":"Drinks coffee daily"}))
         pair, = await post("review")
@@ -339,7 +339,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
 
     async def test_lookup_only_on_confirmation(self):
         from unittest.mock import patch
-        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+        with patch("src.cadence.memory.memory_store.Store", side_effect=lambda d: Store(d, embed)):
             await self.service.open(self.call)
         c = self.call
         c.audio = np.ones(10)
@@ -359,7 +359,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
 
     async def test_scoped_lookup_isolated_from_refresh_and_empty_search(self):
         from unittest.mock import patch
-        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+        with patch("src.cadence.memory.memory_store.Store", side_effect=lambda d: Store(d, embed)):
             await self.service.db.run("record", "previous", output(summary="Ocean discussion"))
             await self.service.open(self.call)
         c = self.call
@@ -399,7 +399,7 @@ class Controller(unittest.IsolatedAsyncioTestCase):
         self.enable()
         job = (0, "A", self.call.key, False)
         self.service.pending = 2
-        with patch("memory_store.Store", side_effect=lambda d: Store(d, embed)):
+        with patch("src.cadence.memory.memory_store.Store", side_effect=lambda d: Store(d, embed)):
             await self.service.record(job, '{"summary":"sensitive fragment')
             self.assertIn("summarized", self.service.warning)
             self.assertEqual(self.service.last_failure, "record/JSONDecodeError")

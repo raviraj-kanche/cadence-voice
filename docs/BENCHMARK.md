@@ -4,7 +4,7 @@ Tested December 14–17, 2026 on a 128 GB MacBook Pro running macOS 15.6. The se
 
 ## Phase 6.5 conversation recall · December 19, 2026
 
-The [30-minute replay](soak.json) used temporary memory and simulated playback. All 5,624 detector ticks arrived. Cadence completed 116 replies, 20 interruptions and 116 memory jobs with no memory failures, playback underruns or queued detector frames. Both Phase 6.4 optimizations were enabled. All 116 encodings were reused. There were no streaming fallbacks.
+The [30-minute replay](../benchmarks/soak.json) used temporary memory and simulated playback. All 5,624 detector ticks arrived. Cadence completed 116 replies, 20 interruptions and 116 memory jobs with no memory failures, playback underruns or queued detector frames. Both Phase 6.4 optimizations were enabled. All 116 encodings were reused. There were no streaming fallbacks.
 
 | Metric | Result |
 |---|---:|
@@ -96,11 +96,11 @@ The Thinker now prepares earlier exchanges while the caller speaks. S2-Pro relea
 
 ## Initial Phase 6 · December 18, 2026
 
-The 30-minute replay at commit `125be55` used synthetic caller audio, simulated playback and temporary memory. All 5,624 frames returned detector results. The replay completed 116 replies, 23 interruptions and 116 memory jobs, with zero memory failures, scheduling gaps or queued frames. Recent context reached 12 exchanges. The Thinker reported an earlier brief on 99 replies. Two previous runs ended when the detector backlog exceeded three seconds. The first coincided with host sleep. The final run used `caffeinate -di .venv/bin/python soak.py`. The harness now reports scheduler stalls over one second and pauses its synthetic clock across them.
+The 30-minute replay at commit `125be55` used synthetic caller audio, simulated playback and temporary memory. All 5,624 frames returned detector results. The replay completed 116 replies, 23 interruptions and 116 memory jobs, with zero memory failures, scheduling gaps or queued frames. Recent context reached 12 exchanges. The Thinker reported an earlier brief on 99 replies. Two previous runs ended when the detector backlog exceeded three seconds. The first coincided with host sleep. The final run used `caffeinate -di .venv/bin/python -m benchmarks.soak`. The harness now reports scheduler stalls over one second and pauses its synthetic clock across them.
 
 | Measurement | Observed | Goal |
 |---|---:|---:|
-| Idle workers in [short replay](benchmark.json) | 27.6 GiB | <29 GiB |
+| Idle workers in [short replay](../benchmarks/benchmark.json) | 27.6 GiB | <29 GiB |
 | Peak workers in long replay | 31.1 GiB | <34 GiB |
 | Median detector time | 40 ms (p95 51 ms) | <50 ms median |
 | Median confirmed turn to simulated playback | **593 ms** | <250 ms |
@@ -134,7 +134,7 @@ All December 17 tests used synthetic speech and temporary local databases. The t
 
 ### Recall and privacy
 
-`.venv/bin/python check_memory.py --timings` saved a black coffee preference, restarted the entire server with the same temporary database and recalled the preference on the first turn. Two private calls did not change the saved records. A normal call replaced the preference with oat milk. A spoken request removed the fact. `.venv/bin/python check_memory.py --search` verified retrieval of a cinnamon preference after six newer facts pushed it out of the starting context. These cases exercise real model inference on macOS Samantha audio. They do not guarantee recognition of every phrasing or detection of all sensitive information.
+`.venv/bin/python -m scripts.check_memory --timings` saved a black coffee preference, restarted the entire server with the same temporary database and recalled the preference on the first turn. Two private calls did not change the saved records. A normal call replaced the preference with oat milk. A spoken request removed the fact. `.venv/bin/python -m scripts.check_memory --search` verified retrieval of a cinnamon preference after six newer facts pushed it out of the starting context. These cases exercise real model inference on macOS Samantha audio. They do not guarantee recognition of every phrasing or detection of all sensitive information.
 
 ### Ordinary reply timing
 
@@ -185,7 +185,7 @@ These are single trials. The small timing differences between MLX variants may b
 
 ### Detector behavior
 
-Run `.venv/bin/python check_atd.py mlx-4bit` with the server stopped. Repeat with `mlx-8bit` and `mlx-bf16`, then run `.atd/bin/python check_atd.py torch`. These tests use the official sample, silence, playback overlap, the local acknowledgment clip and forced quiet and hard context resets. A fixture match measures decoded decisions on this sample only. Raw logits can differ across backends.
+Run `.venv/bin/python -m scripts.check_atd mlx-4bit` with the server stopped. Repeat with `mlx-8bit` and `mlx-bf16`, then run `.atd/bin/python -m scripts.check_atd torch`. These tests use the official sample, silence, playback overlap, the local acknowledgment clip and forced quiet and hard context resets. A fixture match measures decoded decisions on this sample only. Raw logits can differ across backends.
 
 All four configurations detected a new speaker during playback and preserved the chunk counter across both context resets. Directly injecting `voices/mm-hmm.wav` as caller audio during playback exposed an existing false interruption. Cadence's fast interruption rule fired on the first speech frame. Fish classified the next frame as a backchannel. No new user turn opened. The check reports this warning separately and rejects an unexpected turn start. The test bypasses the microphone and browser echo cancellation.
 
@@ -216,7 +216,7 @@ The detector now loads BF16 weights before moving them to Metal. The previous pa
 
 The December 15 three-worker replay peaked at 36.4 GiB, down from 52.2 GiB. Turn detection matched 26 of 26 decisions. The first two turn-to-audio times were 1,588 ms and 231 ms, with a 404 ms interruption and 1.61× synthesis on the completed answer. Another server was running an open call on the same GPU. These timings do not establish an end-to-end speedup.
 
-Run `.venv/bin/python check_decoder.py` to compare the previous full-prefix decoder with the new implementation. For 245 synthetic codec frames, the repeated trial took 2.503 seconds for full decoding and 0.616 seconds for the optimized decoder. The peak absolute difference was about 0.0000006 on normalized samples. These times exclude text generation and speech token generation. With rasp enabled, the filter still uses the full waveform to preserve continuity.
+Run `.venv/bin/python -m scripts.check_decoder` to compare the previous full-prefix decoder with the new implementation. For 245 synthetic codec frames, the repeated trial took 2.503 seconds for full decoding and 0.616 seconds for the optimized decoder. The peak absolute difference was about 0.0000006 on normalized samples. These times exclude text generation and speech token generation. With rasp enabled, the filter still uses the full waveform to preserve continuity.
 
 An experimental 10-frame first packet exposed a playback gap under concurrent load. A separate 90-second replay of that experimental configuration produced six replies and one interruption at a median 1.16× synthesis speed. The application retains the previous 16-frame first packet. A dedicated long run with the final configuration is still needed.
 
@@ -229,13 +229,13 @@ A separate muted Chrome test with simulated server messages and prerecorded inpu
 ## December 14 results
 
 - The original FP32 detector fell over three seconds behind during concurrent synthesis. With BF16, shorter computation chunks and GPU priority, all 26 official fixture decisions matched. In a synthetic interruption test the server issued a flush 395 ms after the simulated caller started speaking. The new answer to seven times eight was “Fifty-six.” The short answer synthesized at 1.77× playback speed. The combined worker physical footprint peaked at 52.1 GiB during this replay.
-- Before cache limits were added, the 900-second WebSocket replay sent 2,812 audio frames and received 2,812 detector results, with 58 replies and 13 interruptions during simulated playback. Median detector time was 108 ms and p95 was 194 ms per 320 ms frame. Peak pending audio reached six frames (1.92 seconds), ending at zero. Median synthesis speed was 1.35× playback speed. The original 27.8 GB RSS result severely understated memory use. Activity Monitor subsequently showed 91.23 GB for S2-Pro alone. The dashboard and both test scripts now use the macOS physical footprint for each worker. See [soak.json](soak.json).
+- Before cache limits were added, the 900-second WebSocket replay sent 2,812 audio frames and received 2,812 detector results, with 58 replies and 13 interruptions during simulated playback. Median detector time was 108 ms and p95 was 194 ms per 320 ms frame. Peak pending audio reached six frames (1.92 seconds), ending at zero. Median synthesis speed was 1.35× playback speed. The original 27.8 GB RSS result severely understated memory use. Activity Monitor subsequently showed 91.23 GB for S2-Pro alone. The dashboard and both test scripts now use the macOS physical footprint for each worker. See [soak.json](../benchmarks/soak.json).
 - Median time from confirmed end of turn to simulated playback was 339 ms. This excludes turn detection and physical speaker delay. A Chrome test with prerecorded speech through the microphone worklet returned “The capital city of Japan is Tokyo.” Chrome reported 530 ms from confirmed turn end to scheduling playback and 1.32× synthesis speed. Playback completion, mute, stop, clear and hangup were exercised with muted test hardware.
 - Live built-in microphone and speaker echo suppression, acknowledgment handling in a real room, audible playback quality, and physical time to silence after a flush require a live call. The short interruption measurement is a single trial.
 
 ## Reproduction
 
-Run `./setup.sh` on a fresh installation with uv, hf, Git, Python 3 and FFmpeg. It downloads about 42 GB of checkpoints and runs the offline check. Use `./start.sh --check` to repeat the short test with the server stopped. Start with `./start.sh --test-memory --no-browser`, then run `.venv/bin/python soak.py` while the server is idle to repeat the 15-minute test. The server accepts one call at a time. Both checks use macOS Samantha to generate caller audio.
+Run `./setup.sh` on a fresh installation with uv, hf, Git, Python 3 and FFmpeg. It downloads about 42 GB of checkpoints and runs the offline check. Use `./start.sh --check` to repeat the short test with the server stopped. Start with `./start.sh --test-memory --no-browser`, then run `.venv/bin/python -m benchmarks.soak` while the server is idle to repeat the 15-minute test. The server accepts one call at a time. Both checks use macOS Samantha to generate caller audio.
 
 For the acoustic check, use Chrome with the MacBook microphone and speakers selected. Start a call and grant microphone access. Ask for a long story, say “mm-hmm,” then interrupt with a new question. Confirm that the acknowledgment lets the story continue, the new question stops it, and speaker output alone never triggers a turn. End the call to release the microphone.
 

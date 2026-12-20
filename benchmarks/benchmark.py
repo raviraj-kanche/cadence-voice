@@ -20,7 +20,7 @@ def question(text):
 
 
 async def check(pool):
-    from server import Call
+    from src.cadence.server import Call
     task = asyncio.create_task(pool.dispatch())
     try:
         async with asyncio.timeout(300):
@@ -121,7 +121,7 @@ async def check(pool):
                                       turn_to_audio_ms=first_audio, peak_worker_footprint_gib=peak,
                                       interrupt_to_flush_ms=round((stopped-onset)*1000))
                         print(json.dumps(report, indent=2))
-                        Path("benchmark.json").write_text(json.dumps(report, indent=2) + "\n")
+                        Path("benchmarks/benchmark.json").write_text(json.dumps(report, indent=2) + "\n")
                         if matches != len(reference):
                             raise RuntimeError("ATD reference mismatch")
                         return

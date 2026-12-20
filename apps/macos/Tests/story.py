@@ -8,8 +8,8 @@ import time
 from websockets.asyncio.client import connect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from benchmark import question
-from native_access import TOKEN_FILE
+from benchmarks.benchmark import question
+from src.cadence.native_access import TOKEN_FILE
 
 
 async def test():

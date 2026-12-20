@@ -9,10 +9,10 @@ import numpy as np
 import urllib.request
 
 from websockets.asyncio.client import connect
-from benchmark import question
+from benchmarks.benchmark import question
 
 
-async def replay(seconds=1800, output="soak.json"):
+async def replay(seconds=1800, output="benchmarks/soak.json"):
     with urllib.request.urlopen("http://127.0.0.1:8765/status") as status:
         initial = json.load(status)
         if not initial.get("test_memory"):

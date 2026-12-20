@@ -1,6 +1,6 @@
 import argparse
 import os
-import native_access
+from src.cadence import native_access
 import tempfile
 import asyncio
 import ctypes
@@ -23,8 +23,8 @@ if __name__ == "__mp_main__":
     for directory in site.getsitepackages():
         site.addsitedir(directory)
 import numpy as np
-from workers import DEFAULT_ATD, worker
-from thinker_stream import AudioBlock, BLOCK, OVERLAP, METRICS
+from src.cadence.workers import DEFAULT_ATD, worker
+from src.cadence.inference.thinker_stream import AudioBlock, BLOCK, OVERLAP, METRICS
 
 
 class Usage(ctypes.Structure):
@@ -163,7 +163,7 @@ class Pool:
 
 @lru_cache(maxsize=2)
 def acknowledgment(name):
-    path = Path(__file__).parent / "voices" / (name + ".wav")
+    path = Path(__file__).resolve().parents[2] / "voices" / (name + ".wav")
     with wave.open(str(path), "rb") as clip:
         if (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) != (1, 2, 44100):
             raise ValueError("Invalid acknowledgment audio")
@@ -484,7 +484,7 @@ def serve(pool, no_browser=False):
     import uvicorn
     import webbrowser
     import signal
-    from memory_service import routes
+    from src.cadence.memory.memory_service import routes
 
     @asynccontextmanager
     async def lifespan(app):
@@ -511,11 +511,11 @@ def serve(pool, no_browser=False):
 
     @app.get("/")
     def home():
-        return FileResponse("index.html")
+        return FileResponse("apps/web/index.html")
 
     @app.get("/mic.js")
     def worklet():
-        return FileResponse("mic.js", media_type="text/javascript")
+        return FileResponse("apps/web/mic.js", media_type="text/javascript")
 
     @app.get("/status")
     def status():
@@ -604,8 +604,8 @@ def serve(pool, no_browser=False):
 
 
 def run(args, test_directory=None):
-    from memory_store import HOME
-    from memory_service import Service
+    from src.cadence.memory.memory_store import HOME
+    from src.cadence.memory.memory_service import Service
     import fcntl
     lock = None
     if not args.check:
@@ -625,7 +625,7 @@ def run(args, test_directory=None):
     try:
         pool.start()
         if args.check:
-            from benchmark import check
+            from benchmarks.benchmark import check
             asyncio.run(check(pool))
         else:
             serve(pool, args.no_browser)
